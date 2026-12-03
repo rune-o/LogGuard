@@ -87,6 +87,9 @@ func splitRequestURI(uri string) (path, query string) {
 
 func sniffHandler(dsfr *plugin.DynamicSniffForwardRequest) plugin.SniffResult {
 	settings := loadSettings()
+	if settings.Debug {
+		fmt.Printf("[logguard] sniff: host=%s uri=%s client=%s mode=%s\n", dsfr.Hostname, dsfr.RequestURI, dsfr.ClientIP, settings.LiveMode)
+	}
 	if settings.LiveMode == "" || settings.LiveMode == liveModeOff {
 		return plugin.SniffResultSkip
 	}

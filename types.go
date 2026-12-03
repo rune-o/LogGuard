@@ -36,6 +36,7 @@ type Settings struct {
 	CustomBadPaths []string `json:"custom_bad_paths"`
 	ExcludeIPs     []string `json:"exclude_ips"` // IPs/CIDRs the user never wants auto-flagged
 	LiveMode       string   `json:"live_mode"`   // "off" | "monitor" | "enforce"
+	Debug          bool     `json:"debug"`       // print every sniff decision to stdout (docker logs)
 }
 
 func defaultSettings() Settings {

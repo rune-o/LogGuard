@@ -65,6 +65,7 @@ func loadSettings() Settings {
 	if loaded.LiveMode == liveModeOff || loaded.LiveMode == liveModeMonitor || loaded.LiveMode == liveModeEnforce {
 		s.LiveMode = loaded.LiveMode
 	}
+	s.Debug = loaded.Debug
 	return s
 }
 

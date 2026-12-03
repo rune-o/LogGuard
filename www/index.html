@@ -106,6 +106,12 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-family: monospace; fo
             <label>Never flag these IPs/CIDRs (one per line, optional)</label>
             <textarea id="excludeIPs" class="lg-textarea"></textarea>
           </div>
+          <div class="field">
+            <div class="ui checkbox">
+              <input type="checkbox" id="debugMode">
+              <label>Debug: print every live sniff decision to the container logs (noisy &mdash; for troubleshooting only)</label>
+            </div>
+          </div>
           <button class="ui button primary" id="saveSettingsBtn">Save Settings</button>
           <span id="settingsSavedMsg" style="margin-left:10px; color: #21ba45; display:none;">Saved.</span>
         </div>
@@ -199,8 +205,11 @@ $(document).ready(function () {
     }});
   }
 
+  let currentSettings = {};
+
   function loadSettings() {
     $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      currentSettings = s;
       $('#logFolder').val(s.log_folder);
       $('#accessRuleFile').val(s.access_rule_file);
       $('#dockerSocket').val(s.docker_socket);
@@ -208,21 +217,26 @@ $(document).ready(function () {
       $('#scoreThreshold').val(s.score_threshold);
       $('#customBadPaths').val((s.custom_bad_paths || []).join('\n'));
       $('#excludeIPs').val((s.exclude_ips || []).join('\n'));
+      $('#debugMode').prop('checked', !!s.debug);
     }});
   }
 
   $('#saveSettingsBtn').on('click', function () {
-    const payload = {
+    // Start from the last-loaded settings so fields not in this form (live_mode)
+    // are preserved rather than reset to their zero value.
+    const payload = Object.assign({}, currentSettings, {
       log_folder: $('#logFolder').val().trim(),
       access_rule_file: $('#accessRuleFile').val().trim(),
       docker_socket: $('#dockerSocket').val().trim(),
       container_name: $('#containerName').val().trim(),
       score_threshold: parseInt($('#scoreThreshold').val(), 10) || 30,
       custom_bad_paths: $('#customBadPaths').val().split('\n').map(s => s.trim()).filter(Boolean),
-      exclude_ips: $('#excludeIPs').val().split('\n').map(s => s.trim()).filter(Boolean)
-    };
+      exclude_ips: $('#excludeIPs').val().split('\n').map(s => s.trim()).filter(Boolean),
+      debug: $('#debugMode').is(':checked')
+    });
     $.cjax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
       success: function () {
+        currentSettings = payload;
         $('#settingsSavedMsg').show().delay(1500).fadeOut();
         refreshLogs();
       },

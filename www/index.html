@@ -74,6 +74,12 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
 .lg-muted { color: var(--lg-muted); }
 .ui.styled.accordion { background-color: transparent; border: none; box-shadow: none; }
 .ui.styled.accordion .title { color: var(--lg-text) !important; }
+
+.lg-modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); align-items: center; justify-content: center; z-index: 1000; }
+.lg-modal-overlay.lg-open { display: flex; }
+.lg-modal { background-color: var(--lg-card-bg); border: 1px solid var(--lg-border); border-radius: 10px; width: min(760px, 92vw); max-height: 80vh; display: flex; flex-direction: column; padding: 20px; }
+.lg-modal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.lg-modal-body { overflow-y: auto; }
 </style>
 </head>
 <body>
@@ -130,7 +136,18 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
     </div>
     <h4 class="ui header" style="margin-top:18px;">Recent live activity</h4>
     <button class="ui button basic small" id="refreshLiveBtn">Refresh</button>
+    <button class="ui button basic small" id="viewAllLiveBtn">View all</button>
     <div id="liveActivityList" style="margin-top: 10px;"></div>
+  </div>
+
+  <div id="liveActivityModalOverlay" class="lg-modal-overlay">
+    <div class="lg-modal">
+      <div class="lg-modal-header">
+        <h3 class="ui header" style="margin:0;">All live activity</h3>
+        <button class="ui button basic small" id="closeLiveModalBtn">Close</button>
+      </div>
+      <div id="liveActivityModalList" class="lg-modal-body"></div>
+    </div>
   </div>
 
   <div class="ui styled accordion" style="margin-bottom: 18px;">
@@ -287,21 +304,36 @@ $(document).ready(function () {
     }});
   });
 
+  let lastLiveActivity = [];
+
+  function renderLiveRows(list, container) {
+    if (list.length === 0) { container.html('<p class="lg-muted">No live activity yet.</p>'); return; }
+    let html = '';
+    list.forEach(function (e) {
+      const ip = e.ips && e.ips.length ? e.ips[0] : '?';
+      const ok = e.succeeded ? '<span style="color:var(--lg-green);">ok</span>' : '<span style="color:var(--lg-red);">' + (e.error || 'failed') + '</span>';
+      html += '<div class="lg-hist-row">' + e.time + ' &mdash; <b>' + e.action + '</b> &mdash; ' + ip +
+        ' &mdash; ' + (e.note || '') + ' &mdash; ' + ok + '</div>';
+    });
+    container.html(html);
+  }
+
   function refreshLiveActivity() {
     $.ajax({ url: './api/history', type: 'GET', success: function (h) {
-      const live = (h || []).filter(e => e.action && e.action.indexOf('live-') === 0);
-      if (live.length === 0) { $('#liveActivityList').html('<p class="lg-muted">No live activity yet.</p>'); return; }
-      let html = '';
-      live.slice().reverse().slice(0, 50).forEach(function (e) {
-        const ip = e.ips && e.ips.length ? e.ips[0] : '?';
-        const ok = e.succeeded ? '<span style="color:#21ba45;">ok</span>' : '<span style="color:#db2828;">' + (e.error || 'failed') + '</span>';
-        html += '<div class="lg-hist-row">' + e.time + ' &mdash; <b>' + e.action + '</b> &mdash; ' + ip +
-          ' &mdash; ' + (e.note || '') + ' &mdash; ' + ok + '</div>';
-      });
-      $('#liveActivityList').html(html);
+      lastLiveActivity = (h || []).filter(e => e.action && e.action.indexOf('live-') === 0).slice().reverse();
+      renderLiveRows(lastLiveActivity.slice(0, 20), $('#liveActivityList'));
     }});
   }
   $('#refreshLiveBtn').on('click', refreshLiveActivity);
+
+  $('#viewAllLiveBtn').on('click', function () {
+    renderLiveRows(lastLiveActivity, $('#liveActivityModalList'));
+    $('#liveActivityModalOverlay').addClass('lg-open');
+  });
+  $('#closeLiveModalBtn').on('click', function () { $('#liveActivityModalOverlay').removeClass('lg-open'); });
+  $('#liveActivityModalOverlay').on('click', function (ev) {
+    if (ev.target === this) $(this).removeClass('lg-open');
+  });
 
   function liveModeBadge(mode) {
     if (mode === 'enforce') return '<span class="lg-badge lg-red">Enforce</span>';

@@ -102,8 +102,12 @@ func appendHistory(entry HistoryEntry) {
 		_ = json.Unmarshal(data, &h)
 	}
 	h = append(h, entry)
-	if len(h) > 200 {
-		h = h[len(h)-200:]
+	// Live-mode blocks/detections share this same history with manual actions
+	// (block, unblock, restart), so once live protection is enabled across many
+	// hosts a small cap would let live events crowd out the manual audit trail
+	// within minutes. 2000 keeps a meaningful amount of both.
+	if len(h) > 2000 {
+		h = h[len(h)-2000:]
 	}
 	out, err := json.MarshalIndent(h, "", "  ")
 	if err != nil {

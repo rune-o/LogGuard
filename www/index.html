@@ -38,6 +38,19 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-family: monospace; fo
   <div class="lg-stats" id="topStats"></div>
 
   <div class="lg-card">
+    <h3 class="ui header">Look up / unblock an IP</h3>
+    <p class="lg-muted">Looks up specific IP(s) against the live blacklist server-side &mdash; it never sends the full list (tens of thousands of entries) to your browser.</p>
+    <div class="ui form">
+      <div class="field">
+        <label>IP(s) to look up (one per line, or comma-separated)</label>
+        <textarea id="lookupIPs" class="lg-textarea" placeholder="187.14.97.60"></textarea>
+      </div>
+      <button class="ui button primary" id="lookupBtn">Search</button>
+    </div>
+    <div id="lookupResults" style="margin-top: 10px;"></div>
+  </div>
+
+  <div class="lg-card">
     <h3 class="ui header">Live Protection (real-time, at the proxy edge)</h3>
     <p class="lg-muted">
       Checks every request to hosts where this plugin is enabled, in real time, against the same
@@ -162,6 +175,51 @@ $(document).ready(function () {
   $('.ui.checkbox').checkbox();
 
   let lastScanResult = null;
+
+  function parseIPList(text) {
+    return text.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+  }
+
+  $('#lookupBtn').on('click', function () {
+    const ips = parseIPList($('#lookupIPs').val());
+    if (ips.length === 0) { alert('Enter at least one IP.'); return; }
+    $('#lookupResults').html('<p class="lg-muted">Searching...</p>');
+    $.cjax({ url: './api/blacklist-search', type: 'POST', contentType: 'application/json', data: JSON.stringify({ ips: ips }),
+      success: function (results) {
+        if (!results || results.length === 0) { $('#lookupResults').html('<p class="lg-muted">Nothing to show.</p>'); return; }
+        let html = '';
+        results.forEach(function (r) {
+          if (r.found) {
+            html += '<div class="lg-hist-row"><b>' + r.ip + '</b> &mdash; <span style="color:#db2828;">blacklisted</span>' +
+              (r.comment ? ' &mdash; <span class="lg-muted">' + r.comment + '</span>' : '') +
+              ' &mdash; <button class="ui button basic tiny unblockBtn" data-ip="' + r.ip + '">Unblock</button></div>';
+          } else {
+            html += '<div class="lg-hist-row"><b>' + r.ip + '</b> &mdash; <span style="color:#21ba45;">not blacklisted</span></div>';
+          }
+        });
+        $('#lookupResults').html(html);
+      },
+      error: function (xhr) { $('#lookupResults').html('<p style="color:#db2828;">Search failed: ' + xhr.responseText + '</p>'); }
+    });
+  });
+
+  $(document).on('click', '.unblockBtn', function () {
+    const ip = $(this).data('ip');
+    if (!confirm('Unblock ' + ip + '?')) return;
+    const btn = $(this);
+    $.cjax({ url: './api/unblock', type: 'POST', contentType: 'application/json', data: JSON.stringify({ ips: [ip] }),
+      success: function (results) {
+        const r = results[0];
+        if (r && r.succeeded) {
+          btn.closest('.lg-hist-row').html('<b>' + ip + '</b> &mdash; <span style="color:#21ba45;">unblocked</span>');
+          loadStats();
+        } else {
+          alert('Failed to unblock ' + ip + ': ' + (r && r.error ? r.error : 'unknown error'));
+        }
+      },
+      error: function (xhr) { alert('Unblock failed: ' + xhr.responseText); }
+    });
+  });
 
   function loadLiveMode() {
     $.ajax({ url: './api/settings', type: 'GET', success: function (s) {

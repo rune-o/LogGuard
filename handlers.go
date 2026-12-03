@@ -192,6 +192,76 @@ func handleRestart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"restarted": true})
 }
 
+type ipLookupRequest struct {
+	IPs []string `json:"ips"`
+}
+
+type ipLookupResult struct {
+	IP      string `json:"ip"`
+	Found   bool   `json:"found"`
+	Comment string `json:"comment,omitempty"`
+}
+
+// handleBlacklistSearch looks up specific IPs against the live blacklist
+// without ever sending the full list (tens of thousands of entries) to the
+// browser: the full list is fetched once here, server-side, and only the
+// requested IPs' results go back.
+func handleBlacklistSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req ipLookupRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	live, err := liveBlacklistListIPs()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	results := make([]ipLookupResult, 0, len(req.IPs))
+	for _, ip := range req.IPs {
+		ip = strings.TrimSpace(ip)
+		if ip == "" {
+			continue
+		}
+		comment, found := live[ip]
+		results = append(results, ipLookupResult{IP: ip, Found: found, Comment: comment})
+	}
+	writeJSON(w, http.StatusOK, results)
+}
+
+func handleUnblock(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req ipLookupRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	results := make([]map[string]interface{}, 0, len(req.IPs))
+	for _, ip := range req.IPs {
+		ip = strings.TrimSpace(ip)
+		if ip == "" {
+			continue
+		}
+		err := liveBlacklistRemoveIP(ip)
+		hist := HistoryEntry{Time: time.Now(), Action: "unblock", IPs: []string{ip}, Succeeded: err == nil}
+		entry := map[string]interface{}{"ip": ip, "succeeded": err == nil}
+		if err != nil {
+			hist.Error = err.Error()
+			entry["error"] = err.Error()
+		}
+		appendHistory(hist)
+		results = append(results, entry)
+	}
+	writeJSON(w, http.StatusOK, results)
+}
+
 func handleHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, loadHistory())
 }

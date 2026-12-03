@@ -66,6 +66,22 @@ func liveBlacklistAddIP(ip, comment string) error {
 	return nil
 }
 
+// liveBlacklistRemoveIP removes ip from Zoraxy's live IP blacklist via its
+// plugin API. Takes effect immediately, no restart needed.
+func liveBlacklistRemoveIP(ip string) error {
+	form := url.Values{"ip": {ip}}
+	resp, err := callZoraxyAPI(http.MethodPost, "/plugin/api/blacklist/ip/remove", "", form)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("zoraxy returned %d: %s", resp.StatusCode, string(b))
+	}
+	return nil
+}
+
 // liveBlacklistListIPs fetches Zoraxy's current live IP blacklist via its
 // plugin API, so we can avoid re-adding IPs that are already blocked without
 // needing to read (or guess the path to) the on-disk access-rule file.

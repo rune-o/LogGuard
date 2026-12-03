@@ -47,6 +47,11 @@ func main() {
 				Endpoint: "/plugin/api/blacklist/list",
 				Reason:   "Check whether an IP is already blacklisted, and show the current blacklist size in the UI",
 			},
+			{
+				Method:   http.MethodPost,
+				Endpoint: "/plugin/api/blacklist/ip/remove",
+				Reason:   "Let the operator search for and unblock a specific IP from the UI",
+			},
 		},
 	})
 	if err != nil {
@@ -72,6 +77,8 @@ func main() {
 	embedWebRouter.HandleFunc("/api/restart", handleRestart, nil)
 	embedWebRouter.HandleFunc("/api/history", handleHistory, nil)
 	embedWebRouter.HandleFunc("/api/blacklist-count", handleBlacklistCount, nil)
+	embedWebRouter.HandleFunc("/api/blacklist-search", handleBlacklistSearch, nil)
+	embedWebRouter.HandleFunc("/api/unblock", handleUnblock, nil)
 
 	registerCaptureHandlers()
 

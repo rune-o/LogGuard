@@ -1,0 +1,94 @@
+package main
+
+import "time"
+
+// AccessRule mirrors Zoraxy's src/mod/access.AccessRule struct exactly (field names,
+// not tags, are what encoding/json uses on both sides since Zoraxy's struct has no
+// json tags). Keep this in sync with Zoraxy's own struct if it ever changes shape.
+type AccessRule struct {
+	ID                             string
+	Name                           string
+	Desc                           string
+	BlacklistEnabled               bool
+	WhitelistEnabled               bool
+	WhitelistAllowLocalAndLoopback bool
+	TrustProxyHeadersOnly          bool
+	WhiteListCountryCode           map[string]string
+	WhiteListIP                    map[string]string
+	BlackListContryCode            map[string]string // sic: typo kept to match Zoraxy's on-disk field
+	BlackListIP                    map[string]string
+}
+
+// Settings is LogGuard's own configuration, persisted next to the plugin binary.
+type Settings struct {
+	LogFolder       string   `json:"log_folder"`
+	AccessRuleFile  string   `json:"access_rule_file"`
+	DockerSocket    string   `json:"docker_socket"`
+	ContainerName   string   `json:"container_name"`
+	ScoreThreshold  int      `json:"score_threshold"`
+	CustomBadPaths  []string `json:"custom_bad_paths"`
+	ExcludeIPs      []string `json:"exclude_ips"` // IPs/CIDRs the user never wants auto-flagged
+}
+
+func defaultSettings() Settings {
+	return Settings{
+		LogFolder:      "/opt/zoraxy/config/log",
+		AccessRuleFile: "/opt/zoraxy/config/conf/access/default.json",
+		DockerSocket:   "/var/run/docker.sock",
+		ContainerName:  "zoraxy",
+		ScoreThreshold: 30,
+		CustomBadPaths: []string{},
+		ExcludeIPs:     []string{},
+	}
+}
+
+// LogFile describes one discovered log file for the UI's file picker.
+type LogFile struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	ModTime string `json:"mod_time"`
+	Gzip    bool   `json:"gzip"`
+}
+
+// Candidate is one IP flagged by a scan, with the evidence behind its score.
+type Candidate struct {
+	IP              string   `json:"ip"`
+	Score           int      `json:"score"`
+	TotalRequests   int      `json:"total_requests"`
+	Status404       int      `json:"status_404"`
+	ExploitHits     int      `json:"exploit_hits"`
+	ExploitPatterns []string `json:"exploit_patterns"`
+	InjectionHits   int      `json:"injection_hits"`
+	ExploitBlocked  int      `json:"exploit_blocked_tag"`
+	SuspiciousUA    bool     `json:"suspicious_ua"`
+	UserAgents      []string `json:"user_agents"`
+	SamplePaths     []string `json:"sample_paths"`
+	FirstSeen       string   `json:"first_seen"`
+	LastSeen        string   `json:"last_seen"`
+	Reasons         []string `json:"reasons"`
+	AlreadyBlocked  bool     `json:"already_blocked"`
+}
+
+// ScanResult is returned to the UI after a scan.
+type ScanResult struct {
+	FilesScanned   []string    `json:"files_scanned"`
+	LinesParsed    int         `json:"lines_parsed"`
+	RequestLines   int         `json:"request_lines"`
+	UniqueIPs      int         `json:"unique_ips"`
+	SkippedLAN     int         `json:"skipped_lan"`
+	SkippedWhite   int         `json:"skipped_whitelisted"`
+	SkippedBlocked int         `json:"skipped_already_blocked"`
+	Candidates     []Candidate `json:"candidates"`
+	ScannedAt      string      `json:"scanned_at"`
+}
+
+// HistoryEntry records one block/restart action LogGuard has taken, for audit.
+type HistoryEntry struct {
+	Time      time.Time `json:"time"`
+	Action    string    `json:"action"` // "block" or "restart" or "block+restart"
+	IPs       []string  `json:"ips,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	Succeeded bool      `json:"succeeded"`
+	Error     string    `json:"error,omitempty"`
+}

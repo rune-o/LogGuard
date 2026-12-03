@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="zoraxy.csrf.Token" content="{{.csrfToken}}">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="/script/semantic/semantic.min.css">
+<script src="/script/jquery-3.6.0.min.js"></script>
+<script src="/script/semantic/semantic.min.js"></script>
+<script src="/script/utils.js"></script>
+<link rel="stylesheet" href="/main.css">
+<title>Log Guard</title>
+<style>
+body { background-color: var(--theme_bg_primary); }
+.lg-wrap { max-width: 1100px; margin: 0 auto; padding: 20px; }
+.lg-card { background-color: var(--theme_bg_secondary, #fff); border: 1px solid var(--theme_divider); border-radius: 8px; padding: 18px; margin-bottom: 18px; }
+.lg-stats span { margin-right: 24px; font-size: 0.9em; opacity: 0.8; }
+.lg-file-row, .lg-cand-row { padding: 6px 0; border-bottom: 1px solid var(--theme_divider); }
+.lg-score { font-weight: bold; }
+.lg-score.high { color: #db2828; }
+.lg-score.mid { color: #f2711c; }
+.lg-reasons { font-size: 0.85em; opacity: 0.8; }
+.lg-samples { font-family: monospace; font-size: 0.8em; opacity: 0.7; word-break: break-all; }
+textarea.lg-textarea { width: 100%; min-height: 60px; font-family: monospace; font-size: 0.85em; }
+.lg-hist-row { font-size: 0.85em; padding: 4px 0; border-bottom: 1px solid var(--theme_divider); }
+#scanSummary { font-size: 0.9em; margin-bottom: 10px; }
+.lg-muted { opacity: 0.6; }
+</style>
+</head>
+<body>
+<!-- Dark theme script must be included after body tag-->
+<link rel="stylesheet" href="/darktheme.css">
+<script src="/script/darktheme.js"></script>
+
+<div class="lg-wrap">
+  <h1 class="ui header">Log Guard</h1>
+  <p class="lg-muted">Scans Zoraxy's access log for suspicious clients, lets you add them to the IP blacklist, and restarts Zoraxy to apply it.</p>
+  <div class="lg-stats" id="topStats"></div>
+
+  <div class="ui styled accordion" style="margin-bottom: 18px;">
+    <div class="title"><i class="dropdown icon"></i>Settings</div>
+    <div class="content">
+      <div class="lg-card" style="margin-bottom:0;">
+        <div class="ui form">
+          <div class="field">
+            <label>Log folder (inside the Zoraxy container)</label>
+            <input type="text" id="logFolder" placeholder="/opt/zoraxy/config/log">
+          </div>
+          <div class="field">
+            <label>Access rule file to update</label>
+            <input type="text" id="accessRuleFile" placeholder="/opt/zoraxy/config/conf/access/default.json">
+          </div>
+          <div class="two fields">
+            <div class="field">
+              <label>Docker socket</label>
+              <input type="text" id="dockerSocket" placeholder="/var/run/docker.sock">
+            </div>
+            <div class="field">
+              <label>Container name to restart</label>
+              <input type="text" id="containerName" placeholder="zoraxy">
+            </div>
+          </div>
+          <div class="field">
+            <label>Score threshold (flag IPs scoring at or above this)</label>
+            <input type="number" id="scoreThreshold" min="1" value="30" style="max-width: 120px;">
+          </div>
+          <div class="field">
+            <label>Custom bad-path patterns (one per line, optional)</label>
+            <textarea id="customBadPaths" class="lg-textarea"></textarea>
+          </div>
+          <div class="field">
+            <label>Never flag these IPs/CIDRs (one per line, optional)</label>
+            <textarea id="excludeIPs" class="lg-textarea"></textarea>
+          </div>
+          <button class="ui button primary" id="saveSettingsBtn">Save Settings</button>
+          <span id="settingsSavedMsg" style="margin-left:10px; color: #21ba45; display:none;">Saved.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="lg-card">
+    <h3 class="ui header">1. Choose log files</h3>
+    <button class="ui button basic small" id="refreshLogsBtn">Refresh list</button>
+    <button class="ui button basic small" id="selectAllLogsBtn">Select all</button>
+    <button class="ui button basic small" id="selectNoneLogsBtn">Select none</button>
+    <div id="logFileList" style="margin-top: 10px;"></div>
+  </div>
+
+  <div class="lg-card">
+    <h3 class="ui header">2. Scan</h3>
+    <button class="ui button primary" id="scanBtn">Scan selected files</button>
+    <span id="scanningMsg" style="display:none; margin-left: 10px;">Scanning...</span>
+    <div id="scanSummary"></div>
+  </div>
+
+  <div class="lg-card" id="resultsCard" style="display:none;">
+    <h3 class="ui header">3. Review candidates &amp; act</h3>
+    <button class="ui button basic small" id="selectAllCandBtn">Select all</button>
+    <button class="ui button basic small" id="selectNoneCandBtn">Select none</button>
+    <div id="candidateList" style="margin-top: 10px;"></div>
+    <div style="margin-top: 14px;">
+      <button class="ui button" id="blockOnlyBtn">Block selected (no restart)</button>
+      <button class="ui button red" id="blockRestartBtn">Block selected &amp; restart Zoraxy</button>
+    </div>
+  </div>
+
+  <div class="ui styled accordion">
+    <div class="title"><i class="dropdown icon"></i>History</div>
+    <div class="content">
+      <div class="lg-card" style="margin-bottom:0;">
+        <button class="ui button basic small" id="refreshHistoryBtn">Refresh</button>
+        <div id="historyList" style="margin-top: 10px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+$(document).ready(function () {
+  $('.ui.accordion').accordion();
+
+  let lastScanResult = null;
+
+  function loadStats() {
+    $.ajax({ url: './api/blacklist-count', type: 'GET', success: function (d) {
+      $('#topStats').html(
+        '<span><b>' + d.blacklisted_ips + '</b> IPs currently blacklisted</span>' +
+        '<span><b>' + d.whitelisted_ips + '</b> IPs/ranges whitelisted</span>'
+      );
+    }});
+  }
+
+  function loadSettings() {
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      $('#logFolder').val(s.log_folder);
+      $('#accessRuleFile').val(s.access_rule_file);
+      $('#dockerSocket').val(s.docker_socket);
+      $('#containerName').val(s.container_name);
+      $('#scoreThreshold').val(s.score_threshold);
+      $('#customBadPaths').val((s.custom_bad_paths || []).join('\n'));
+      $('#excludeIPs').val((s.exclude_ips || []).join('\n'));
+    }});
+  }
+
+  $('#saveSettingsBtn').on('click', function () {
+    const payload = {
+      log_folder: $('#logFolder').val().trim(),
+      access_rule_file: $('#accessRuleFile').val().trim(),
+      docker_socket: $('#dockerSocket').val().trim(),
+      container_name: $('#containerName').val().trim(),
+      score_threshold: parseInt($('#scoreThreshold').val(), 10) || 30,
+      custom_bad_paths: $('#customBadPaths').val().split('\n').map(s => s.trim()).filter(Boolean),
+      exclude_ips: $('#excludeIPs').val().split('\n').map(s => s.trim()).filter(Boolean)
+    };
+    $.cjax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
+      success: function () {
+        $('#settingsSavedMsg').show().delay(1500).fadeOut();
+        refreshLogs();
+      },
+      error: function (xhr) { alert('Failed to save settings: ' + xhr.responseText); }
+    });
+  });
+
+  function refreshLogs() {
+    $.ajax({ url: './api/logs', type: 'GET', success: function (files) {
+      if (!files || files.length === 0) {
+        $('#logFileList').html('<p class="lg-muted">No log files found in the configured folder.</p>');
+        return;
+      }
+      let html = '';
+      files.forEach(function (f, i) {
+        html += '<div class="lg-file-row"><label>' +
+          '<input type="checkbox" class="logfile-cb" value="' + f.path + '"> ' +
+          '<b>' + f.name + '</b> &mdash; ' + (f.size / 1024 / 1024).toFixed(2) + ' MB &mdash; ' + f.mod_time +
+          (f.gzip ? ' <span class="lg-muted">(gzip)</span>' : '') +
+          '</label></div>';
+      });
+      $('#logFileList').html(html);
+      // default: select the first (most recent) file only
+      $('.logfile-cb').first().prop('checked', true);
+    }, error: function (xhr) {
+      $('#logFileList').html('<p style="color:#db2828;">Could not list log folder: ' + xhr.responseText + '</p>');
+    }});
+  }
+
+  $('#refreshLogsBtn').on('click', refreshLogs);
+  $('#selectAllLogsBtn').on('click', function () { $('.logfile-cb').prop('checked', true); });
+  $('#selectNoneLogsBtn').on('click', function () { $('.logfile-cb').prop('checked', false); });
+
+  function scoreClass(score) {
+    if (score >= 60) return 'high';
+    if (score >= 40) return 'mid';
+    return '';
+  }
+
+  function renderCandidates(candidates) {
+    if (!candidates || candidates.length === 0) {
+      $('#candidateList').html('<p class="lg-muted">No candidates at or above the score threshold.</p>');
+      $('#resultsCard').show();
+      return;
+    }
+    let html = '';
+    candidates.forEach(function (c, i) {
+      html += '<div class="lg-cand-row">' +
+        '<label><input type="checkbox" class="cand-cb" checked data-ip="' + c.ip + '" data-score="' + c.score + '"> ' +
+        '<b>' + c.ip + '</b> &mdash; <span class="lg-score ' + scoreClass(c.score) + '">score ' + c.score + '</span> &mdash; ' +
+        c.total_requests + ' requests, ' + c.status_404 + ' 404s' +
+        '</label>' +
+        '<div class="lg-reasons">' + c.reasons.join('; ') + '</div>' +
+        (c.sample_paths && c.sample_paths.length ? '<div class="lg-samples">' + c.sample_paths.join(' | ') + '</div>' : '') +
+        (c.user_agents && c.user_agents.length ? '<div class="lg-samples">UA: ' + c.user_agents.join(' | ') + '</div>' : '') +
+        '</div>';
+    });
+    $('#candidateList').html(html);
+    $('#resultsCard').show();
+  }
+
+  $('#scanBtn').on('click', function () {
+    const files = $('.logfile-cb:checked').map(function () { return $(this).val(); }).get();
+    if (files.length === 0) { alert('Select at least one log file.'); return; }
+    $('#scanningMsg').show();
+    $('#scanSummary').html('');
+    $.cjax({ url: './api/scan', type: 'POST', contentType: 'application/json', data: JSON.stringify({ files: files }),
+      success: function (r) {
+        $('#scanningMsg').hide();
+        lastScanResult = r;
+        $('#scanSummary').html(
+          'Parsed ' + r.lines_parsed + ' lines (' + r.request_lines + ' requests) across ' + r.files_scanned.length + ' file(s). ' +
+          r.unique_ips + ' unique client IPs. Skipped: ' + r.skipped_lan + ' LAN, ' + r.skipped_whitelisted + ' whitelisted, ' +
+          r.skipped_already_blocked + ' already blocked. <b>' + r.candidates.length + '</b> candidate(s) found.'
+        );
+        renderCandidates(r.candidates);
+      },
+      error: function (xhr) {
+        $('#scanningMsg').hide();
+        $('#scanSummary').html('<span style="color:#db2828;">Scan failed: ' + xhr.responseText + '</span>');
+      }
+    });
+  });
+
+  $('#selectAllCandBtn').on('click', function () { $('.cand-cb').prop('checked', true); });
+  $('#selectNoneCandBtn').on('click', function () { $('.cand-cb').prop('checked', false); });
+
+  function collectSelectedIPs() {
+    const out = [];
+    $('.cand-cb:checked').each(function () {
+      const ip = $(this).data('ip');
+      const score = $(this).data('score');
+      out.push({ ip: ip, comment: 'LogGuard: score ' + score + ' on ' + new Date().toISOString().slice(0, 10) });
+    });
+    return out;
+  }
+
+  function doBlock(restart) {
+    const ips = collectSelectedIPs();
+    if (ips.length === 0) { alert('Select at least one candidate.'); return; }
+    const msg = 'Block ' + ips.length + ' IP(s)' + (restart ? ' and restart Zoraxy now (brief downtime)?' : '?');
+    if (!confirm(msg)) return;
+    $.cjax({ url: './api/block', type: 'POST', contentType: 'application/json',
+      data: JSON.stringify({ ips: ips, restart: restart }),
+      success: function (r) {
+        let m = 'Added ' + r.added + ' of ' + r.requested + ' IP(s) to the blacklist.';
+        if (restart) {
+          m += r.restarted ? ' Restart requested.' : (' Restart may have failed: ' + (r.restart_error || 'unknown'));
+        }
+        alert(m);
+        loadStats();
+        refreshHistory();
+      },
+      error: function (xhr) { alert('Block failed: ' + xhr.responseText); }
+    });
+  }
+
+  $('#blockOnlyBtn').on('click', function () { doBlock(false); });
+  $('#blockRestartBtn').on('click', function () { doBlock(true); });
+
+  function refreshHistory() {
+    $.ajax({ url: './api/history', type: 'GET', success: function (h) {
+      if (!h || h.length === 0) { $('#historyList').html('<p class="lg-muted">No actions yet.</p>'); return; }
+      let html = '';
+      h.slice().reverse().forEach(function (e) {
+        html += '<div class="lg-hist-row">' + e.time + ' &mdash; <b>' + e.action + '</b> &mdash; ' +
+          (e.ips ? e.ips.length + ' IP(s)' : '') + ' &mdash; ' +
+          (e.succeeded ? '<span style="color:#21ba45;">ok</span>' : '<span style="color:#db2828;">' + (e.error || 'failed') + '</span>') +
+          '</div>';
+      });
+      $('#historyList').html(html);
+    }});
+  }
+  $('#refreshHistoryBtn').on('click', refreshHistory);
+
+  loadStats();
+  loadSettings();
+  refreshLogs();
+  refreshHistory();
+});
+</script>
+</body>
+</html>

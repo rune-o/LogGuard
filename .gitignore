@@ -1,0 +1,6 @@
+/Log Guard
+/Log Guard.exe
+logguard-settings.json
+logguard-history.json
+*.bak-*
+.DS_Store

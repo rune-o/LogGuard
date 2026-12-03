@@ -87,19 +87,52 @@ func liveBlacklistRemoveIP(ip string) error {
 // liveBlacklistListIPs fetches Zoraxy's current live IP blacklist via its
 // plugin API, so we can avoid re-adding IPs that are already blocked without
 // needing to read (or guess the path to) the on-disk access-rule file.
+//
+// Zoraxy's response shape here isn't nailed down by its SDK docs, so this
+// tries the shapes actually observed/plausible rather than assuming one:
+// a map of ip->comment, a bare array of ip strings, or an array of
+// {ip, comment} objects.
 func liveBlacklistListIPs() (map[string]string, error) {
 	resp, err := callZoraxyAPI(http.MethodGet, "/plugin/api/blacklist/list", "type=ip", nil)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("zoraxy returned %d: %s", resp.StatusCode, string(b))
-	}
-	var list map[string]string
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
 		return nil, err
 	}
-	return list, nil
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("zoraxy returned %d: %s", resp.StatusCode, string(body))
+	}
+
+	var asMap map[string]string
+	if err := json.Unmarshal(body, &asMap); err == nil {
+		return asMap, nil
+	}
+	var asStrings []string
+	if err := json.Unmarshal(body, &asStrings); err == nil {
+		out := make(map[string]string, len(asStrings))
+		for _, ip := range asStrings {
+			out[ip] = ""
+		}
+		return out, nil
+	}
+	var asObjects []struct {
+		IP      string `json:"ip"`
+		Comment string `json:"comment"`
+	}
+	if err := json.Unmarshal(body, &asObjects); err == nil {
+		out := make(map[string]string, len(asObjects))
+		for _, o := range asObjects {
+			out[o.IP] = o.Comment
+		}
+		return out, nil
+	}
+
+	snippet := string(body)
+	if len(snippet) > 300 {
+		snippet = snippet[:300]
+	}
+	return nil, fmt.Errorf("unrecognized blacklist/list response shape: %s", snippet)
 }

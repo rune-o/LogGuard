@@ -11,20 +11,69 @@
 <link rel="stylesheet" href="/main.css">
 <title>Log Guard</title>
 <style>
-body { background-color: var(--theme_bg_primary); }
-.lg-wrap { max-width: 1100px; margin: 0 auto; padding: 20px; }
-.lg-card { background-color: var(--theme_bg_secondary, #fff); border: 1px solid var(--theme_divider); border-radius: 8px; padding: 18px; margin-bottom: 18px; }
-.lg-stats span { margin-right: 24px; font-size: 0.9em; opacity: 0.8; }
-.lg-file-row, .lg-cand-row { padding: 6px 0; border-bottom: 1px solid var(--theme_divider); }
+:root {
+  --lg-bg: #0a0b0d;
+  --lg-card-bg: #17181c;
+  --lg-tile-bg: #18191d;
+  --lg-border: #27282d;
+  --lg-text: #e9eaed;
+  --lg-muted: #8b8d94;
+  --lg-label: #9a9ca3;
+  --lg-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  --lg-accent: #4f8ef7;
+  --lg-accent-hover: #6ba3f9;
+  --lg-red: #e5484d;
+  --lg-red-bg: rgba(229, 72, 77, 0.14);
+  --lg-green: #3ecf8e;
+  --lg-green-bg: rgba(62, 207, 142, 0.14);
+  --lg-amber: #f2b73f;
+  --lg-amber-bg: rgba(242, 183, 63, 0.14);
+}
+body { background-color: var(--lg-bg); }
+.lg-wrap { max-width: 1100px; margin: 0 auto; padding: 28px 20px; color: var(--lg-text); }
+.lg-wrap h1.ui.header { color: var(--lg-text); font-weight: 700; margin-bottom: 4px; }
+.lg-wrap h3.ui.header, .lg-wrap h4.ui.header { color: var(--lg-text); font-weight: 700; }
+.lg-wrap label { color: var(--lg-label) !important; }
+.lg-card { background-color: var(--lg-card-bg); border: 1px solid var(--lg-border); border-radius: 10px; padding: 20px; margin-bottom: 18px; }
+
+.lg-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 20px; }
+.lg-stat-tile { background-color: var(--lg-tile-bg); border: 1px solid var(--lg-border); border-radius: 10px; padding: 16px 18px; }
+.lg-stat-label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--lg-label); margin-bottom: 10px; }
+.lg-stat-value { font-size: 26px; font-weight: 700; color: var(--lg-text); line-height: 1; }
+
+.lg-badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.lg-badge.lg-red { background: var(--lg-red-bg); color: var(--lg-red); }
+.lg-badge.lg-green { background: var(--lg-green-bg); color: var(--lg-green); }
+.lg-badge.lg-amber { background: var(--lg-amber-bg); color: var(--lg-amber); }
+
+.lg-wrap .ui.button { border-radius: 6px; font-weight: 600; box-shadow: none !important; }
+.lg-wrap .ui.button.primary { background-color: var(--lg-accent); color: #fff; }
+.lg-wrap .ui.button.primary:hover { background-color: var(--lg-accent-hover); }
+.lg-wrap .ui.button.basic { background-color: transparent !important; color: var(--lg-text) !important; border: 1px solid var(--lg-border); }
+.lg-wrap .ui.button.basic:hover { background-color: var(--lg-tile-bg) !important; }
+.lg-wrap .ui.button.red { background-color: var(--lg-red); color: #fff; }
+
+.lg-wrap input[type=text], .lg-wrap input[type=number], .lg-wrap textarea.lg-textarea {
+  background-color: #0e0f12; border: 1px solid var(--lg-border); color: var(--lg-text);
+  border-radius: 6px; font-family: var(--lg-mono); padding: 9px 10px;
+}
+.lg-wrap input[type=text]:focus, .lg-wrap input[type=number]:focus, .lg-wrap textarea.lg-textarea:focus {
+  border-color: var(--lg-accent); outline: none;
+}
+.lg-wrap .ui.checkbox label, .lg-wrap .ui.radio.checkbox label { color: var(--lg-text) !important; }
+
+.lg-file-row, .lg-cand-row { padding: 6px 0; border-bottom: 1px solid var(--lg-border); }
 .lg-score { font-weight: bold; }
-.lg-score.high { color: #db2828; }
-.lg-score.mid { color: #f2711c; }
-.lg-reasons { font-size: 0.85em; opacity: 0.8; }
-.lg-samples { font-family: monospace; font-size: 0.8em; opacity: 0.7; word-break: break-all; }
-textarea.lg-textarea { width: 100%; min-height: 60px; font-family: monospace; font-size: 0.85em; }
-.lg-hist-row { font-size: 0.85em; padding: 4px 0; border-bottom: 1px solid var(--theme_divider); }
+.lg-score.high { color: var(--lg-red); }
+.lg-score.mid { color: var(--lg-amber); }
+.lg-reasons { font-size: 0.85em; color: var(--lg-muted); }
+.lg-samples { font-family: var(--lg-mono); font-size: 0.8em; color: var(--lg-muted); word-break: break-all; }
+textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
+.lg-hist-row { font-size: 0.85em; padding: 6px 0; border-bottom: 1px solid var(--lg-border); color: var(--lg-text); }
 #scanSummary { font-size: 0.9em; margin-bottom: 10px; }
-.lg-muted { opacity: 0.6; }
+.lg-muted { color: var(--lg-muted); }
+.ui.styled.accordion { background-color: transparent; border: none; box-shadow: none; }
+.ui.styled.accordion .title { color: var(--lg-text) !important; }
 </style>
 </head>
 <body>
@@ -77,7 +126,7 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-family: monospace; fo
         </div></div>
       </div>
       <button class="ui button primary" id="saveLiveModeBtn">Save Live Mode</button>
-      <span id="liveModeSavedMsg" style="margin-left:10px; color: #21ba45; display:none;">Saved.</span>
+      <span id="liveModeSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
     </div>
     <h4 class="ui header" style="margin-top:18px;">Recent live activity</h4>
     <button class="ui button basic small" id="refreshLiveBtn">Refresh</button>
@@ -126,7 +175,7 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-family: monospace; fo
             </div>
           </div>
           <button class="ui button primary" id="saveSettingsBtn">Save Settings</button>
-          <span id="settingsSavedMsg" style="margin-left:10px; color: #21ba45; display:none;">Saved.</span>
+          <span id="settingsSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
         </div>
       </div>
     </div>
@@ -232,7 +281,7 @@ $(document).ready(function () {
     $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
       s.live_mode = mode;
       $.cjax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
-        success: function () { $('#liveModeSavedMsg').show().delay(1500).fadeOut(); },
+        success: function () { currentSettings.live_mode = mode; renderStats(); $('#liveModeSavedMsg').show().delay(1500).fadeOut(); },
         error: function (xhr) { alert('Failed to save live mode: ' + xhr.responseText); }
       });
     }});
@@ -254,20 +303,40 @@ $(document).ready(function () {
   }
   $('#refreshLiveBtn').on('click', refreshLiveActivity);
 
-  function loadStats() {
+  function liveModeBadge(mode) {
+    if (mode === 'enforce') return '<span class="lg-badge lg-red">Enforce</span>';
+    if (mode === 'monitor') return '<span class="lg-badge lg-amber">Monitor</span>';
+    return '<span class="lg-badge lg-green">Off</span>';
+  }
+
+  function renderStats() {
     $.ajax({ url: './api/blacklist-count', type: 'GET', success: function (d) {
-      $('#topStats').html(
-        '<span><b>' + d.blacklisted_ips + '</b> IPs currently blacklisted</span>' +
-        '<span><b>' + d.whitelisted_ips + '</b> IPs/ranges whitelisted</span>'
-      );
+      $.ajax({ url: './api/history', type: 'GET', success: function (h) {
+        const liveBlocks = (h || []).filter(e => e.action === 'live-block' && e.succeeded).length;
+        const lastEntry = (h || []).length ? h[h.length - 1] : null;
+        const lastUpdated = lastEntry ? new Date(lastEntry.time).toLocaleString() : 'Never';
+        $('#topStats').html(
+          '<div class="lg-stat-tile"><span class="lg-stat-label">Live Protection</span>' +
+            '<span class="lg-stat-value">' + liveModeBadge(currentSettings.live_mode || 'off') + '</span></div>' +
+          '<div class="lg-stat-tile"><span class="lg-stat-label">Blacklisted IPs</span>' +
+            '<span class="lg-stat-value">' + d.blacklisted_ips + '</span></div>' +
+          '<div class="lg-stat-tile"><span class="lg-stat-label">Blocked at the edge</span>' +
+            '<span class="lg-stat-value">' + liveBlocks + '</span></div>' +
+          '<div class="lg-stat-tile"><span class="lg-stat-label">Last activity</span>' +
+            '<span class="lg-stat-value" style="font-size:16px;">' + lastUpdated + '</span></div>'
+        );
+      }});
     }});
   }
+
+  function loadStats() { renderStats(); }
 
   let currentSettings = {};
 
   function loadSettings() {
     $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
       currentSettings = s;
+      renderStats();
       $('#logFolder').val(s.log_folder);
       $('#accessRuleFile').val(s.access_rule_file);
       $('#dockerSocket').val(s.docker_socket);
@@ -295,6 +364,7 @@ $(document).ready(function () {
     $.cjax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
       success: function () {
         currentSettings = payload;
+        renderStats();
         $('#settingsSavedMsg').show().delay(1500).fadeOut();
         refreshLogs();
       },

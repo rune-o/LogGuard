@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -218,6 +219,7 @@ func handleBlacklistSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	live, err := liveBlacklistListIPs()
 	if err != nil {
+		fmt.Println("[logguard] blacklist-search: liveBlacklistListIPs failed:", err)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

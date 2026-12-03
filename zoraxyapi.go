@@ -17,7 +17,9 @@ import (
 // back into Zoraxy's live management API (no restart required).
 var runtimeCfg *plugin.ConfigureSpec
 
-var zoraxyHTTPClient = &http.Client{Timeout: 5 * time.Second}
+// The blacklist list can run into the tens of thousands of entries, so give
+// fetching/decoding it plenty of room on top of the usual short calls.
+var zoraxyHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
 // callZoraxyAPI calls one of Zoraxy's plugin-permitted endpoints with the
 // bearer key handed to us in ConfigureSpec. query is appended to the URL

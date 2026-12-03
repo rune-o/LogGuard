@@ -62,6 +62,9 @@ func loadSettings() Settings {
 	}
 	s.CustomBadPaths = loaded.CustomBadPaths
 	s.ExcludeIPs = loaded.ExcludeIPs
+	if loaded.LiveMode == liveModeOff || loaded.LiveMode == liveModeMonitor || loaded.LiveMode == liveModeEnforce {
+		s.LiveMode = loaded.LiveMode
+	}
 	return s
 }
 

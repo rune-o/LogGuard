@@ -37,6 +37,40 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-family: monospace; fo
   <p class="lg-muted">Scans Zoraxy's access log for suspicious clients, lets you add them to the IP blacklist, and restarts Zoraxy to apply it.</p>
   <div class="lg-stats" id="topStats"></div>
 
+  <div class="lg-card">
+    <h3 class="ui header">Live Protection (real-time, at the proxy edge)</h3>
+    <p class="lg-muted">
+      Checks every request to hosts where this plugin is enabled, in real time, against the same
+      exploit-path / injection / scanner-UA rules the log scanner uses. In <b>Enforce</b> mode a match
+      is blocked immediately &mdash; it never reaches your origin server &mdash; and the client IP is
+      added to Zoraxy's live blacklist instantly (no restart). In <b>Monitor</b> mode matches are only
+      logged below, traffic still flows through, so you can watch what it would have blocked first.
+    </p>
+    <p class="lg-muted">
+      <b>One-time manual step required:</b> this plugin must be enabled on each proxy host you want
+      protected, in Zoraxy's admin UI (Proxy Rules &rarr; that host &rarr; Plugins/Tags). Log Guard
+      cannot enable itself there.
+    </p>
+    <div class="ui form">
+      <div class="grouped fields">
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="liveMode" value="off" id="liveModeOff"><label for="liveModeOff">Off</label>
+        </div></div>
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="liveMode" value="monitor" id="liveModeMonitor"><label for="liveModeMonitor">Monitor only (log, don't block)</label>
+        </div></div>
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="liveMode" value="enforce" id="liveModeEnforce"><label for="liveModeEnforce">Enforce (block + auto-blacklist)</label>
+        </div></div>
+      </div>
+      <button class="ui button primary" id="saveLiveModeBtn">Save Live Mode</button>
+      <span id="liveModeSavedMsg" style="margin-left:10px; color: #21ba45; display:none;">Saved.</span>
+    </div>
+    <h4 class="ui header" style="margin-top:18px;">Recent live activity</h4>
+    <button class="ui button basic small" id="refreshLiveBtn">Refresh</button>
+    <div id="liveActivityList" style="margin-top: 10px;"></div>
+  </div>
+
   <div class="ui styled accordion" style="margin-bottom: 18px;">
     <div class="title"><i class="dropdown icon"></i>Settings</div>
     <div class="content">
@@ -100,8 +134,8 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-family: monospace; fo
     <button class="ui button basic small" id="selectNoneCandBtn">Select none</button>
     <div id="candidateList" style="margin-top: 10px;"></div>
     <div style="margin-top: 14px;">
-      <button class="ui button" id="blockOnlyBtn">Block selected (no restart)</button>
-      <button class="ui button red" id="blockRestartBtn">Block selected &amp; restart Zoraxy</button>
+      <button class="ui button primary" id="blockOnlyBtn">Block selected (live, instant, no restart)</button>
+      <button class="ui button red" id="blockRestartBtn">Block selected &amp; also restart Zoraxy</button>
     </div>
   </div>
 
@@ -119,8 +153,42 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-family: monospace; fo
 <script>
 $(document).ready(function () {
   $('.ui.accordion').accordion();
+  $('.ui.checkbox').checkbox();
 
   let lastScanResult = null;
+
+  function loadLiveMode() {
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      $('input[name=liveMode][value=' + (s.live_mode || 'monitor') + ']').prop('checked', true);
+    }});
+  }
+
+  $('#saveLiveModeBtn').on('click', function () {
+    const mode = $('input[name=liveMode]:checked').val();
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      s.live_mode = mode;
+      $.cjax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
+        success: function () { $('#liveModeSavedMsg').show().delay(1500).fadeOut(); },
+        error: function (xhr) { alert('Failed to save live mode: ' + xhr.responseText); }
+      });
+    }});
+  });
+
+  function refreshLiveActivity() {
+    $.ajax({ url: './api/history', type: 'GET', success: function (h) {
+      const live = (h || []).filter(e => e.action && e.action.indexOf('live-') === 0);
+      if (live.length === 0) { $('#liveActivityList').html('<p class="lg-muted">No live activity yet.</p>'); return; }
+      let html = '';
+      live.slice().reverse().slice(0, 50).forEach(function (e) {
+        const ip = e.ips && e.ips.length ? e.ips[0] : '?';
+        const ok = e.succeeded ? '<span style="color:#21ba45;">ok</span>' : '<span style="color:#db2828;">' + (e.error || 'failed') + '</span>';
+        html += '<div class="lg-hist-row">' + e.time + ' &mdash; <b>' + e.action + '</b> &mdash; ' + ip +
+          ' &mdash; ' + (e.note || '') + ' &mdash; ' + ok + '</div>';
+      });
+      $('#liveActivityList').html(html);
+    }});
+  }
+  $('#refreshLiveBtn').on('click', refreshLiveActivity);
 
   function loadStats() {
     $.ajax({ url: './api/blacklist-count', type: 'GET', success: function (d) {
@@ -260,7 +328,9 @@ $(document).ready(function () {
     $.cjax({ url: './api/block', type: 'POST', contentType: 'application/json',
       data: JSON.stringify({ ips: ips, restart: restart }),
       success: function (r) {
-        let m = 'Added ' + r.added + ' of ' + r.requested + ' IP(s) to the blacklist.';
+        let m = 'Added ' + r.added + ' of ' + r.requested + ' IP(s) to the blacklist' +
+          (r.used_live_api ? ' via the live API (instant, no restart needed).' : ' by editing the access-rule file (needs a restart to take effect).');
+        if (r.live_errors && r.live_errors.length) { m += '\nSome live calls failed: ' + r.live_errors.join('; '); }
         if (restart) {
           m += r.restarted ? ' Restart requested.' : (' Restart may have failed: ' + (r.restart_error || 'unknown'));
         }
@@ -292,8 +362,10 @@ $(document).ready(function () {
 
   loadStats();
   loadSettings();
+  loadLiveMode();
   refreshLogs();
   refreshHistory();
+  refreshLiveActivity();
 });
 </script>
 </body>

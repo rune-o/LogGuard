@@ -19,22 +19,40 @@ const (
 var content embed.FS
 
 func main() {
-	runtimeCfg, err := plugin.ServeAndRecvSpec(&plugin.IntroSpect{
+	cfg, err := plugin.ServeAndRecvSpec(&plugin.IntroSpect{
 		ID:            PLUGIN_ID,
 		Name:          "Log Guard",
 		Author:        "Rune",
 		AuthorContact: "",
-		Description:   "Scans Zoraxy's own access log for suspicious clients (exploit-path probes, injection attempts, scanning behaviour) and lets you add them to the IP blacklist, then restarts Zoraxy to apply it.",
+		Description:   "Scans Zoraxy's access log for suspicious clients and can block them live at the proxy edge, in real time, before requests reach your origin servers.",
 		URL:           "",
-		Type:          plugin.PluginType_Utilities,
-		VersionMajor:  1,
+		Type:          plugin.PluginType_Router,
+		VersionMajor:  2,
 		VersionMinor:  0,
 		VersionPatch:  0,
-		UIPath:        UI_PATH,
+
+		DynamicCaptureSniff:   DYNAMIC_SNIFF,
+		DynamicCaptureIngress: DYNAMIC_INGRESS,
+
+		UIPath: UI_PATH,
+
+		PermittedAPIEndpoints: []plugin.PermittedAPIEndpoint{
+			{
+				Method:   http.MethodPost,
+				Endpoint: "/plugin/api/blacklist/ip/add",
+				Reason:   "Add a detected bad-actor IP to Zoraxy's live blacklist immediately, without requiring a restart",
+			},
+			{
+				Method:   http.MethodGet,
+				Endpoint: "/plugin/api/blacklist/list",
+				Reason:   "Check whether an IP is already blacklisted, and show the current blacklist size in the UI",
+			},
+		},
 	})
 	if err != nil {
 		panic(err)
 	}
+	runtimeCfg = cfg
 
 	embedWebRouter := plugin.NewPluginEmbedUIRouter(PLUGIN_ID, &content, WEB_ROOT, UI_PATH)
 	embedWebRouter.RegisterTerminateHandler(func() {
@@ -54,6 +72,8 @@ func main() {
 	embedWebRouter.HandleFunc("/api/restart", handleRestart, nil)
 	embedWebRouter.HandleFunc("/api/history", handleHistory, nil)
 	embedWebRouter.HandleFunc("/api/blacklist-count", handleBlacklistCount, nil)
+
+	registerCaptureHandlers()
 
 	http.Handle(UI_PATH, embedWebRouter.Handler())
 	addr := "127.0.0.1:" + strconv.Itoa(runtimeCfg.Port)

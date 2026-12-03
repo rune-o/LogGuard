@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -32,6 +33,9 @@ func handlePostSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.ScoreThreshold <= 0 {
 		s.ScoreThreshold = defaultSettings().ScoreThreshold
+	}
+	if s.LiveMode != liveModeOff && s.LiveMode != liveModeMonitor && s.LiveMode != liveModeEnforce {
+		s.LiveMode = liveModeMonitor
 	}
 	if err := saveSettings(s); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -115,17 +119,45 @@ func handleBlock(w http.ResponseWriter, r *http.Request) {
 		ipList = append(ipList, entry.IP)
 	}
 
-	added, err := addToBlacklist(s.AccessRuleFile, ipMap)
-	hist := HistoryEntry{Time: time.Now(), Action: "block", IPs: ipList, Succeeded: err == nil}
-	if err != nil {
-		hist.Error = err.Error()
-		appendHistory(hist)
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+	// Prefer Zoraxy's live API: takes effect instantly, on every host, with no
+	// restart. Only fall back to editing the access-rule file directly (which
+	// does need a restart to take effect) if the live call fails, e.g. because
+	// this plugin hasn't been granted its API key yet.
+	added := 0
+	var liveErrs []string
+	usedLiveAPI := true
+	for ip, comment := range ipMap {
+		if err := liveBlacklistAddIP(ip, comment); err != nil {
+			liveErrs = append(liveErrs, ip+": "+err.Error())
+			continue
+		}
+		added++
 	}
-	appendHistory(hist)
+	if len(liveErrs) == len(ipMap) {
+		// every live call failed outright -- fall back to the file+restart path
+		usedLiveAPI = false
+		var err error
+		added, err = addToBlacklist(s.AccessRuleFile, ipMap)
+		hist := HistoryEntry{Time: time.Now(), Action: "block (file fallback)", IPs: ipList, Succeeded: err == nil}
+		if err != nil {
+			hist.Error = err.Error()
+			appendHistory(hist)
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		appendHistory(hist)
+	} else {
+		hist := HistoryEntry{Time: time.Now(), Action: "block (live API)", IPs: ipList, Succeeded: len(liveErrs) == 0}
+		if len(liveErrs) > 0 {
+			hist.Error = strings.Join(liveErrs, "; ")
+		}
+		appendHistory(hist)
+	}
 
-	resp := map[string]interface{}{"added": added, "requested": len(ipList)}
+	resp := map[string]interface{}{"added": added, "requested": len(ipList), "used_live_api": usedLiveAPI}
+	if len(liveErrs) > 0 {
+		resp["live_errors"] = liveErrs
+	}
 
 	if req.Restart {
 		rerr := restartContainer(s.DockerSocket, s.ContainerName)
@@ -165,6 +197,19 @@ func handleHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleBlacklistCount(w http.ResponseWriter, r *http.Request) {
+	if live, err := liveBlacklistListIPs(); err == nil {
+		s := loadSettings()
+		whitelisted := 0
+		if rule, err := loadAccessRule(s.AccessRuleFile); err == nil {
+			whitelisted = len(rule.WhiteListIP)
+		}
+		writeJSON(w, http.StatusOK, map[string]int{
+			"blacklisted_ips": len(live),
+			"whitelisted_ips": whitelisted,
+		})
+		return
+	}
+
 	s := loadSettings()
 	rule, err := loadAccessRule(s.AccessRuleFile)
 	if err != nil {

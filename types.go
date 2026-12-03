@@ -19,15 +19,23 @@ type AccessRule struct {
 	BlackListIP                    map[string]string
 }
 
+// Live protection mode for the real-time dynamic-capture layer.
+const (
+	liveModeOff     = "off"     // dynamic capture always skips; no edge blocking
+	liveModeMonitor = "monitor" // matches are logged but traffic is let through
+	liveModeEnforce = "enforce" // matches are blocked at the edge and blacklisted live
+)
+
 // Settings is LogGuard's own configuration, persisted next to the plugin binary.
 type Settings struct {
-	LogFolder       string   `json:"log_folder"`
-	AccessRuleFile  string   `json:"access_rule_file"`
-	DockerSocket    string   `json:"docker_socket"`
-	ContainerName   string   `json:"container_name"`
-	ScoreThreshold  int      `json:"score_threshold"`
-	CustomBadPaths  []string `json:"custom_bad_paths"`
-	ExcludeIPs      []string `json:"exclude_ips"` // IPs/CIDRs the user never wants auto-flagged
+	LogFolder      string   `json:"log_folder"`
+	AccessRuleFile string   `json:"access_rule_file"`
+	DockerSocket   string   `json:"docker_socket"`
+	ContainerName  string   `json:"container_name"`
+	ScoreThreshold int      `json:"score_threshold"`
+	CustomBadPaths []string `json:"custom_bad_paths"`
+	ExcludeIPs     []string `json:"exclude_ips"` // IPs/CIDRs the user never wants auto-flagged
+	LiveMode       string   `json:"live_mode"`   // "off" | "monitor" | "enforce"
 }
 
 func defaultSettings() Settings {
@@ -39,6 +47,7 @@ func defaultSettings() Settings {
 		ScoreThreshold: 30,
 		CustomBadPaths: []string{},
 		ExcludeIPs:     []string{},
+		LiveMode:       liveModeMonitor,
 	}
 }
 

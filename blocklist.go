@@ -1,17 +1,21 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
 
 const abuseIPDBBlacklistURL = "https://api.abuseipdb.com/api/v2/blacklist"
+const fireholLevel1URL = "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset"
 
 // AbuseIPDB's free tier caps the /blacklist endpoint specifically at 5
 // requests/day (confirmed from the account dashboard -- much stricter than
@@ -35,6 +39,20 @@ type blocklistCache struct {
 }
 
 var globalBlocklist = &blocklistCache{ips: map[string]string{}}
+
+// publicBlocklistLookup checks every source that feeds the single "Public
+// Blocklist" engine (its one off/monitor/enforce switch covers all of them).
+// Sources are independent underneath -- one being stale or erroring never
+// affects the other -- but present as one combined signal to sniffHandler.
+func publicBlocklistLookup(ip string) (string, bool) {
+	if reason, ok := globalBlocklist.lookup(ip); ok {
+		return reason, true
+	}
+	if reason, ok := fireholCache.lookup(ip); ok {
+		return reason, true
+	}
+	return "", false
+}
 
 func (c *blocklistCache) lookup(ip string) (string, bool) {
 	c.mu.RLock()
@@ -181,6 +199,196 @@ func fetchAbuseIPDBBlacklist(apiKey string) (map[string]string, error) {
 	return out, nil
 }
 
+// cidrEntry is one parsed network from a CIDR-based public list (FireHOL
+// publishes subnets, not individual IPs).
+type cidrEntry struct {
+	Net    *net.IPNet
+	Reason string
+}
+
+// cidrBlocklistCache mirrors blocklistCache's shape but for CIDR-range
+// sources, plus lastModified for conditional GETs (FireHOL's own suggested
+// usage pattern, to avoid re-downloading the file when it hasn't changed).
+type cidrBlocklistCache struct {
+	mu           sync.RWMutex
+	entries      []cidrEntry
+	fetchedAt    time.Time
+	lastAttempt  time.Time
+	lastErr      string
+	lastModified string
+}
+
+var fireholCache = &cidrBlocklistCache{}
+
+func (c *cidrBlocklistCache) lookup(ip string) (string, bool) {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return "", false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, e := range c.entries {
+		if e.Net.Contains(parsed) {
+			return e.Reason, true
+		}
+	}
+	return "", false
+}
+
+func (c *cidrBlocklistCache) snapshot() (count int, fetchedAt, lastAttempt time.Time, lastErr string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return len(c.entries), c.fetchedAt, c.lastAttempt, c.lastErr
+}
+
+func (c *cidrBlocklistCache) getLastModified() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.lastModified
+}
+
+// update records a fetch attempt. notModified is true for a 304 response
+// (the list hasn't changed since lastModified): that still counts as a
+// successful, fresh check, just with the existing entries kept as-is.
+func (c *cidrBlocklistCache) update(entries []cidrEntry, lastModified string, notModified bool, fetchErr error) {
+	c.mu.Lock()
+	c.lastAttempt = time.Now()
+	if fetchErr != nil {
+		c.lastErr = fetchErr.Error()
+	} else {
+		c.lastErr = ""
+		c.fetchedAt = c.lastAttempt
+		if !notModified {
+			c.entries = entries
+			if lastModified != "" {
+				c.lastModified = lastModified
+			}
+		}
+	}
+	c.mu.Unlock()
+	c.persist()
+}
+
+type cidrEntryFile struct {
+	CIDR   string `json:"cidr"`
+	Reason string `json:"reason"`
+}
+
+type cidrBlocklistCacheFile struct {
+	Entries      []cidrEntryFile `json:"entries"`
+	FetchedAt    time.Time       `json:"fetched_at"`
+	LastAttempt  time.Time       `json:"last_attempt"`
+	LastErr      string          `json:"last_error"`
+	LastModified string          `json:"last_modified"`
+}
+
+func fireholCachePath() string { return filepath.Join(dataDir(), "logguard-firehol-cache.json") }
+
+func (c *cidrBlocklistCache) persist() {
+	c.mu.RLock()
+	entriesCopy := make([]cidrEntryFile, 0, len(c.entries))
+	for _, e := range c.entries {
+		entriesCopy = append(entriesCopy, cidrEntryFile{CIDR: e.Net.String(), Reason: e.Reason})
+	}
+	f := cidrBlocklistCacheFile{
+		Entries: entriesCopy, FetchedAt: c.fetchedAt, LastAttempt: c.lastAttempt,
+		LastErr: c.lastErr, LastModified: c.lastModified,
+	}
+	c.mu.RUnlock()
+
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(fireholCachePath(), data, 0644)
+}
+
+func loadFireholCacheFromDisk() {
+	data, err := os.ReadFile(fireholCachePath())
+	if err != nil {
+		return
+	}
+	var f cidrBlocklistCacheFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return
+	}
+	entries := make([]cidrEntry, 0, len(f.Entries))
+	for _, e := range f.Entries {
+		if _, n, err := net.ParseCIDR(e.CIDR); err == nil {
+			entries = append(entries, cidrEntry{Net: n, Reason: e.Reason})
+		}
+	}
+	fireholCache.mu.Lock()
+	defer fireholCache.mu.Unlock()
+	fireholCache.entries = entries
+	fireholCache.fetchedAt = f.FetchedAt
+	fireholCache.lastAttempt = f.LastAttempt
+	fireholCache.lastErr = f.LastErr
+	fireholCache.lastModified = f.LastModified
+}
+
+// fetchFireHOLLevel1 downloads FireHOL's level1 aggregated blocklist: curated
+// for "maximum protection, minimum false positives" from authoritative
+// sources (Spamhaus DROP/EDROP, dshield's top attackers, Feodo botnet C2
+// servers, fullbogons). No API key and no documented rate limit, but this
+// uses a conditional GET (If-Modified-Since) to avoid re-downloading the
+// ~4,000-entry file when it hasn't changed, per the project's own suggested
+// usage. The list includes private/bogon ranges (10.0.0.0/8 etc.) -- harmless
+// here since isLANOrReserved already excludes those before any engine runs.
+func fetchFireHOLLevel1(ifModifiedSince string) (entries []cidrEntry, lastModified string, notModified bool, err error) {
+	req, err := http.NewRequest(http.MethodGet, fireholLevel1URL, nil)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if ifModifiedSince != "" {
+		req.Header.Set("If-Modified-Since", ifModifiedSince)
+	}
+	resp, err := abuseIPDBHTTPClient.Do(req)
+	if err != nil {
+		return nil, "", false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified {
+		return nil, ifModifiedSince, true, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		snippet := string(body)
+		if len(snippet) > 300 {
+			snippet = snippet[:300]
+		}
+		return nil, "", false, fmt.Errorf("firehol returned %d: %s", resp.StatusCode, snippet)
+	}
+
+	var out []cidrEntry
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		_, ipnet, parseErr := net.ParseCIDR(line)
+		if parseErr != nil {
+			// Tolerate a bare IP with no mask by treating it as a single host.
+			if ip := net.ParseIP(line); ip != nil {
+				bits := 32
+				if ip.To4() == nil {
+					bits = 128
+				}
+				_, ipnet, parseErr = net.ParseCIDR(fmt.Sprintf("%s/%d", line, bits))
+			}
+			if parseErr != nil {
+				continue // skip a line we can't parse rather than failing the whole fetch
+			}
+		}
+		out = append(out, cidrEntry{Net: ipnet, Reason: "FireHOL level1 (" + line + ")"})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, "", false, err
+	}
+	return out, resp.Header.Get("Last-Modified"), false, nil
+}
+
 // startBlocklistRefresher polls settings every minute (cheap: local file read)
 // so toggling blocklist mode or saving a new key takes effect quickly, but
 // only actually calls out to AbuseIPDB once per configured interval, floored
@@ -189,24 +397,47 @@ func fetchAbuseIPDBBlacklist(apiKey string) (map[string]string, error) {
 // doesn't keep retrying every minute.
 func startBlocklistRefresher() {
 	loadBlocklistCacheFromDisk()
+	loadFireholCacheFromDisk()
 	go func() {
 		for {
 			settings := loadSettings()
 			on := settings.BlocklistMode == liveModeMonitor || settings.BlocklistMode == liveModeEnforce
-			if on && settings.AbuseIPDBKey != "" {
+			if on {
 				interval := time.Duration(settings.BlocklistRefreshMinutes) * time.Minute
 				if interval < blocklistMinInterval {
 					interval = blocklistMinInterval
 				}
-				_, _, lastAttempt, _ := globalBlocklist.snapshot()
-				if lastAttempt.IsZero() || time.Since(lastAttempt) >= interval {
-					ips, err := fetchAbuseIPDBBlacklist(settings.AbuseIPDBKey)
-					globalBlocklist.set(ips, err)
+
+				if settings.AbuseIPDBKey != "" {
+					_, _, lastAttempt, _ := globalBlocklist.snapshot()
+					if lastAttempt.IsZero() || time.Since(lastAttempt) >= interval {
+						ips, err := fetchAbuseIPDBBlacklist(settings.AbuseIPDBKey)
+						globalBlocklist.set(ips, err)
+						if settings.Debug {
+							if err != nil {
+								fmt.Println("[logguard] AbuseIPDB refresh failed:", err)
+							} else {
+								fmt.Printf("[logguard] AbuseIPDB refreshed: %d IPs\n", len(ips))
+							}
+						}
+					}
+				}
+
+				// FireHOL needs no key, but still respects the same interval
+				// floor -- its own list only changes roughly daily anyway, so
+				// polling more often than that has no benefit regardless of
+				// the lack of a documented limit.
+				_, _, fhLastAttempt, _ := fireholCache.snapshot()
+				if fhLastAttempt.IsZero() || time.Since(fhLastAttempt) >= interval {
+					entries, lastModified, notModified, err := fetchFireHOLLevel1(fireholCache.getLastModified())
+					fireholCache.update(entries, lastModified, notModified, err)
 					if settings.Debug {
 						if err != nil {
-							fmt.Println("[logguard] blocklist refresh failed:", err)
+							fmt.Println("[logguard] FireHOL refresh failed:", err)
+						} else if notModified {
+							fmt.Println("[logguard] FireHOL unchanged since last fetch (304)")
 						} else {
-							fmt.Printf("[logguard] blocklist refreshed: %d IPs\n", len(ips))
+							fmt.Printf("[logguard] FireHOL refreshed: %d subnets\n", len(entries))
 						}
 					}
 				}

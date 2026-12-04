@@ -131,7 +131,7 @@ func sniffHandler(dsfr *plugin.DynamicSniffForwardRequest) plugin.SniffResult {
 	}
 
 	if blocklistOn {
-		if reason, found := globalBlocklist.lookup(clientIP); found {
+		if reason, found := publicBlocklistLookup(clientIP); found {
 			if settings.BlocklistMode == liveModeEnforce {
 				blocklistBlockReason = reason
 			} else {

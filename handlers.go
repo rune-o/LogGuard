@@ -278,43 +278,66 @@ func handleHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, loadHistory())
 }
 
-// handleBlocklistStatus reports the public-blocklist cache's current state
-// for the UI's status line -- never the IPs themselves, just the count and
-// freshness, same "don't ship the whole list to the browser" principle as
-// the Zoraxy blacklist endpoints above.
+// handleBlocklistStatus reports the Public Blocklist engine's current state
+// for the UI's status line -- never the IPs themselves, just counts and
+// freshness per source, same "don't ship the whole list to the browser"
+// principle as the Zoraxy blacklist endpoints above. The engine is one
+// off/monitor/enforce switch over multiple independent sources (AbuseIPDB,
+// FireHOL), each reported separately since one can be stale or erroring
+// without affecting the other.
 //
-// It also reports how much of the cached AbuseIPDB list is already covered
-// by Zoraxy's own blacklist (i.e. already caught by the rule engine or a
-// manual block) vs. genuinely new coverage -- the useful signal for judging
-// whether this second engine is pulling its weight before trusting it to
-// enforce, rather than just duplicating what the rule engine already does.
+// For AbuseIPDB specifically, it also reports how much of the cached list is
+// already covered by Zoraxy's own blacklist (caught by the rule engine or a
+// manual block) vs. genuinely new coverage -- the signal for judging whether
+// this source is pulling its weight before trusting it to enforce, rather
+// than just duplicating what the rule engine already does.
 func handleBlocklistStatus(w http.ResponseWriter, r *http.Request) {
-	count, fetchedAt, lastAttempt, lastErr := globalBlocklist.snapshot()
-	resp := map[string]interface{}{"count": count}
-	if !fetchedAt.IsZero() {
-		resp["fetched_at"] = fetchedAt
-	}
-	if !lastAttempt.IsZero() {
-		resp["last_attempt"] = lastAttempt
-	}
-	if lastErr != "" {
-		resp["last_error"] = lastErr
-	}
+	var live map[string]string
+	liveErr := error(nil)
 
-	if count > 0 {
-		if live, err := liveBlacklistListIPs(); err == nil {
+	abCount, abFetchedAt, abLastAttempt, abLastErr := globalBlocklist.snapshot()
+	abResp := map[string]interface{}{"count": abCount}
+	if !abFetchedAt.IsZero() {
+		abResp["fetched_at"] = abFetchedAt
+	}
+	if !abLastAttempt.IsZero() {
+		abResp["last_attempt"] = abLastAttempt
+	}
+	if abLastErr != "" {
+		abResp["last_error"] = abLastErr
+	}
+	if abCount > 0 {
+		if live == nil && liveErr == nil {
+			live, liveErr = liveBlacklistListIPs()
+		}
+		if liveErr == nil {
 			overlap := 0
 			for _, ip := range globalBlocklist.ipsCopy() {
 				if _, ok := live[ip]; ok {
 					overlap++
 				}
 			}
-			resp["already_blacklisted"] = overlap
-			resp["net_new"] = count - overlap
+			abResp["already_blacklisted"] = overlap
+			abResp["net_new"] = abCount - overlap
 		}
 	}
 
-	writeJSON(w, http.StatusOK, resp)
+	fhCount, fhFetchedAt, fhLastAttempt, fhLastErr := fireholCache.snapshot()
+	fhResp := map[string]interface{}{"subnets": fhCount}
+	if !fhFetchedAt.IsZero() {
+		fhResp["fetched_at"] = fhFetchedAt
+	}
+	if !fhLastAttempt.IsZero() {
+		fhResp["last_attempt"] = fhLastAttempt
+	}
+	if fhLastErr != "" {
+		fhResp["last_error"] = fhLastErr
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"abuseipdb": abResp,
+		"firehol":   fhResp,
+	})
 }
 
 func handleBlacklistCount(w http.ResponseWriter, r *http.Request) {

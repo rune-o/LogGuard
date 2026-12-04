@@ -141,16 +141,20 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
   </div>
 
   <div class="lg-card">
-    <h3 class="ui header">Public Blocklist (AbuseIPDB)</h3>
+    <h3 class="ui header">Public Blocklist (AbuseIPDB + FireHOL)</h3>
     <p class="lg-muted">
-      Checks every request's source IP against AbuseIPDB's community-reported malicious-IP list,
-      refreshed periodically in the background &mdash; no network call per request, just a lookup
-      against a cached list. Fully independent of Live Protection above: either can be off, Monitor,
-      or Enforce regardless of what the other is set to.
+      Checks every request's source IP against two external reputation sources, both refreshed
+      periodically in the background &mdash; no network call per request, just a lookup against
+      a cached list. <b>AbuseIPDB</b> is community-reported individual IPs (needs the API key
+      below). <b>FireHOL level1</b> is a curated aggregate of authoritative CIDR-range sources
+      (Spamhaus DROP/EDROP, dshield, Feodo botnet trackers) &mdash; no key needed, fetched
+      automatically whenever this engine is on. One switch covers both; a hit from either source
+      is treated the same way. Fully independent of Live Protection above: either engine can be
+      off, Monitor, or Enforce regardless of what the other is set to.
     </p>
     <div class="ui form">
       <div class="field">
-        <label>AbuseIPDB API key</label>
+        <label>AbuseIPDB API key (optional &mdash; FireHOL works without one)</label>
         <input type="password" id="abuseipdbKey" placeholder="API key" style="max-width: 420px;">
       </div>
       <div class="field">
@@ -397,7 +401,9 @@ $(document).ready(function () {
           const edgeBlocks = (h || []).filter(e => (e.action === 'live-block' || e.action === 'blocklist-block') && e.succeeded).length;
           const lastEntry = (h || []).length ? h[h.length - 1] : null;
           const lastUpdated = lastEntry ? formatOsloTime(lastEntry.time) : 'Never';
-          const blCacheText = (bl && bl.count) ? bl.count + ' IPs' : '0 IPs';
+          const abCount = (bl && bl.abuseipdb && bl.abuseipdb.count) || 0;
+          const fhCount = (bl && bl.firehol && bl.firehol.subnets) || 0;
+          const blCacheText = abCount + ' IPs, ' + fhCount + ' subnets';
           $('#topStats').html(
             '<div class="lg-stat-tile"><span class="lg-stat-label">Live Protection</span>' +
               '<span class="lg-stat-value">' + liveModeBadge(currentSettings.live_mode || 'off') + '</span></div>' +
@@ -472,16 +478,29 @@ $(document).ready(function () {
 
   function refreshBlocklistStatus() {
     $.ajax({ url: './api/blocklist-status', type: 'GET', success: function (bl) {
-      if (!bl || !bl.fetched_at) {
-        $('#blocklistCacheStatus').text('No successful refresh yet.' + (bl && bl.last_error ? ' Last attempt failed: ' + bl.last_error : ''));
-        return;
+      const ab = (bl && bl.abuseipdb) || {};
+      const fh = (bl && bl.firehol) || {};
+
+      let abLine;
+      if (!ab.fetched_at) {
+        abLine = 'AbuseIPDB: no successful refresh yet.' + (ab.last_error ? ' Last attempt failed: ' + ab.last_error : '');
+      } else {
+        abLine = 'AbuseIPDB: ' + ab.count + ' IPs cached, last refreshed ' + formatOsloTime(ab.fetched_at);
+        if (typeof ab.net_new === 'number') {
+          abLine += ' — ' + ab.already_blacklisted + ' already caught by your rule engine, ' + ab.net_new + ' net-new coverage';
+        }
+        if (ab.last_error) abLine += ' — most recent attempt since then failed: ' + ab.last_error;
       }
-      let txt = bl.count + ' IPs cached, last refreshed ' + formatOsloTime(bl.fetched_at);
-      if (typeof bl.net_new === 'number') {
-        txt += ' — ' + bl.already_blacklisted + ' already caught by your rule engine, ' + bl.net_new + ' net-new coverage';
+
+      let fhLine;
+      if (!fh.fetched_at) {
+        fhLine = 'FireHOL level1: no successful refresh yet.' + (fh.last_error ? ' Last attempt failed: ' + fh.last_error : '');
+      } else {
+        fhLine = 'FireHOL level1: ' + fh.subnets + ' subnets cached, last refreshed ' + formatOsloTime(fh.fetched_at);
+        if (fh.last_error) fhLine += ' — most recent attempt since then failed: ' + fh.last_error;
       }
-      if (bl.last_error) txt += ' — most recent attempt since then failed: ' + bl.last_error;
-      $('#blocklistCacheStatus').text(txt);
+
+      $('#blocklistCacheStatus').html(abLine + '<br>' + fhLine);
     }});
   }
 

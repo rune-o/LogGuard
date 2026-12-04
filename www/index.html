@@ -250,7 +250,7 @@ $(document).ready(function () {
     const ips = parseIPList($('#lookupIPs').val());
     if (ips.length === 0) { alert('Enter at least one IP.'); return; }
     $('#lookupResults').html('<p class="lg-muted">Searching...</p>');
-    $.cjax({ url: './api/blacklist-search', type: 'POST', contentType: 'application/json', data: JSON.stringify({ ips: ips }),
+    $.ajax({ url: './api/blacklist-search', type: 'POST', contentType: 'application/json', data: JSON.stringify({ ips: ips }),
       success: function (results) {
         if (!results || results.length === 0) { $('#lookupResults').html('<p class="lg-muted">Nothing to show.</p>'); return; }
         let html = '';
@@ -273,7 +273,7 @@ $(document).ready(function () {
     const ip = $(this).data('ip');
     if (!confirm('Unblock ' + ip + '?')) return;
     const btn = $(this);
-    $.cjax({ url: './api/unblock', type: 'POST', contentType: 'application/json', data: JSON.stringify({ ips: [ip] }),
+    $.ajax({ url: './api/unblock', type: 'POST', contentType: 'application/json', data: JSON.stringify({ ips: [ip] }),
       success: function (results) {
         const r = results[0];
         if (r && r.succeeded) {
@@ -297,7 +297,7 @@ $(document).ready(function () {
     const mode = $('input[name=liveMode]:checked').val();
     $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
       s.live_mode = mode;
-      $.cjax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
+      $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
         success: function () { currentSettings.live_mode = mode; renderStats(); $('#liveModeSavedMsg').show().delay(1500).fadeOut(); },
         error: function (xhr) { alert('Failed to save live mode: ' + xhr.responseText); }
       });
@@ -393,7 +393,7 @@ $(document).ready(function () {
       exclude_ips: $('#excludeIPs').val().split('\n').map(s => s.trim()).filter(Boolean),
       debug: $('#debugMode').is(':checked')
     });
-    $.cjax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
+    $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
       success: function () {
         currentSettings = payload;
         renderStats();
@@ -463,7 +463,7 @@ $(document).ready(function () {
     if (files.length === 0) { alert('Select at least one log file.'); return; }
     $('#scanningMsg').show();
     $('#scanSummary').html('');
-    $.cjax({ url: './api/scan', type: 'POST', contentType: 'application/json', data: JSON.stringify({ files: files }),
+    $.ajax({ url: './api/scan', type: 'POST', contentType: 'application/json', data: JSON.stringify({ files: files }),
       success: function (r) {
         $('#scanningMsg').hide();
         lastScanResult = r;
@@ -499,7 +499,7 @@ $(document).ready(function () {
     if (ips.length === 0) { alert('Select at least one candidate.'); return; }
     const msg = 'Block ' + ips.length + ' IP(s)' + (restart ? ' and restart Zoraxy now (brief downtime)?' : '?');
     if (!confirm(msg)) return;
-    $.cjax({ url: './api/block', type: 'POST', contentType: 'application/json',
+    $.ajax({ url: './api/block', type: 'POST', contentType: 'application/json',
       data: JSON.stringify({ ips: ips, restart: restart }),
       success: function (r) {
         let m = 'Added ' + r.added + ' of ' + r.requested + ' IP(s) to the blacklist' +

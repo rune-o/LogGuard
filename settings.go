@@ -74,6 +74,9 @@ func loadSettings() Settings {
 	if loaded.BlocklistRefreshMinutes > 0 {
 		s.BlocklistRefreshMinutes = loaded.BlocklistRefreshMinutes
 	}
+	if loaded.FireholRefreshMinutes > 0 {
+		s.FireholRefreshMinutes = loaded.FireholRefreshMinutes
+	}
 	s.Debug = loaded.Debug
 	return s
 }

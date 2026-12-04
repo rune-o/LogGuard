@@ -19,11 +19,18 @@ const fireholLevel1URL = "https://raw.githubusercontent.com/firehol/blocklist-ip
 
 // AbuseIPDB's free tier caps the /blacklist endpoint specifically at 5
 // requests/day (confirmed from the account dashboard -- much stricter than
-// the general 1,000/day check/report quota). blocklistMinInterval is the
+// the general 1,000/day check/report quota). abuseIPDBMinInterval is the
 // hard floor on how often startBlocklistRefresher will call out, regardless
 // of what's configured: 6h means at most 4 calls/day, safely under the cap
 // even with manual testing or a misconfigured low value.
-const blocklistMinInterval = 6 * time.Hour
+const abuseIPDBMinInterval = 6 * time.Hour
+
+// FireHOL has no documented rate limit and the refresher uses a conditional
+// GET (If-Modified-Since), so most polls cost a cheap 304 when the list
+// hasn't changed -- its own project suggests polling roughly every 10
+// minutes, which is this floor. Its own data still only changes ~daily, so
+// this mainly bounds worst-case staleness, not bandwidth.
+const fireholMinInterval = 10 * time.Minute
 
 var abuseIPDBHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
@@ -159,7 +166,7 @@ type abuseIPDBResponse struct {
 // malicious-IP blacklist (free tier: up to 10,000 of their highest-confidence
 // reported IPs). Call sparingly: this specific endpoint is capped at 5
 // requests/day on the free tier, far stricter than their general check/report
-// quota -- see blocklistMinInterval.
+// quota -- see abuseIPDBMinInterval.
 func fetchAbuseIPDBBlacklist(apiKey string) (map[string]string, error) {
 	if apiKey == "" {
 		return nil, fmt.Errorf("no AbuseIPDB API key configured")
@@ -391,10 +398,11 @@ func fetchFireHOLLevel1(ifModifiedSince string) (entries []cidrEntry, lastModifi
 
 // startBlocklistRefresher polls settings every minute (cheap: local file read)
 // so toggling blocklist mode or saving a new key takes effect quickly, but
-// only actually calls out to AbuseIPDB once per configured interval, floored
-// at blocklistMinInterval regardless of configuration. Failed attempts are
-// rate-limited the same way, so a bad key (or an exhausted daily quota)
-// doesn't keep retrying every minute.
+// only actually calls out to each source once per its own configured
+// interval, independently floored (abuseIPDBMinInterval, fireholMinInterval)
+// regardless of configuration. Failed attempts are rate-limited the same
+// way, so a bad key (or an exhausted daily quota) doesn't keep retrying
+// every minute.
 func startBlocklistRefresher() {
 	loadBlocklistCacheFromDisk()
 	loadFireholCacheFromDisk()
@@ -403,14 +411,13 @@ func startBlocklistRefresher() {
 			settings := loadSettings()
 			on := settings.BlocklistMode == liveModeMonitor || settings.BlocklistMode == liveModeEnforce
 			if on {
-				interval := time.Duration(settings.BlocklistRefreshMinutes) * time.Minute
-				if interval < blocklistMinInterval {
-					interval = blocklistMinInterval
-				}
-
 				if settings.AbuseIPDBKey != "" {
+					abInterval := time.Duration(settings.BlocklistRefreshMinutes) * time.Minute
+					if abInterval < abuseIPDBMinInterval {
+						abInterval = abuseIPDBMinInterval
+					}
 					_, _, lastAttempt, _ := globalBlocklist.snapshot()
-					if lastAttempt.IsZero() || time.Since(lastAttempt) >= interval {
+					if lastAttempt.IsZero() || time.Since(lastAttempt) >= abInterval {
 						ips, err := fetchAbuseIPDBBlacklist(settings.AbuseIPDBKey)
 						globalBlocklist.set(ips, err)
 						if settings.Debug {
@@ -423,12 +430,16 @@ func startBlocklistRefresher() {
 					}
 				}
 
-				// FireHOL needs no key, but still respects the same interval
-				// floor -- its own list only changes roughly daily anyway, so
-				// polling more often than that has no benefit regardless of
-				// the lack of a documented limit.
+				// FireHOL needs no key and has its own, much shorter interval
+				// floor -- no rate limit to respect, and conditional GET makes
+				// frequent polling cheap even though the list itself only
+				// changes roughly daily.
+				fhInterval := time.Duration(settings.FireholRefreshMinutes) * time.Minute
+				if fhInterval < fireholMinInterval {
+					fhInterval = fireholMinInterval
+				}
 				_, _, fhLastAttempt, _ := fireholCache.snapshot()
-				if fhLastAttempt.IsZero() || time.Since(fhLastAttempt) >= interval {
+				if fhLastAttempt.IsZero() || time.Since(fhLastAttempt) >= fhInterval {
 					entries, lastModified, notModified, err := fetchFireHOLLevel1(fireholCache.getLastModified())
 					fireholCache.update(entries, lastModified, notModified, err)
 					if settings.Debug {

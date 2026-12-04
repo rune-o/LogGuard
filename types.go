@@ -38,7 +38,8 @@ type Settings struct {
 	LiveMode                string   `json:"live_mode"`      // "off" | "monitor" | "enforce" -- curated rule engine
 	BlocklistMode           string   `json:"blocklist_mode"` // "off" | "monitor" | "enforce" -- public IP-reputation list, independent of LiveMode
 	AbuseIPDBKey            string   `json:"abuseipdb_key"`
-	BlocklistRefreshMinutes int      `json:"blocklist_refresh_minutes"`
+	BlocklistRefreshMinutes int      `json:"blocklist_refresh_minutes"` // AbuseIPDB-specific (name kept for backward compat)
+	FireholRefreshMinutes   int      `json:"firehol_refresh_minutes"`
 	Debug                   bool     `json:"debug"` // print every sniff decision to stdout (docker logs)
 }
 
@@ -54,6 +55,7 @@ func defaultSettings() Settings {
 		LiveMode:                liveModeMonitor,
 		BlocklistMode:           liveModeMonitor,
 		BlocklistRefreshMinutes: 720, // 12h: 2 calls/day, well under AbuseIPDB's 5/day cap on this endpoint
+		FireholRefreshMinutes:   60,  // 1h: no rate limit on this source, conditional GET keeps it cheap
 	}
 }
 

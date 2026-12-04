@@ -157,9 +157,15 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
         <label>AbuseIPDB API key (optional &mdash; FireHOL works without one)</label>
         <input type="password" id="abuseipdbKey" placeholder="API key" style="max-width: 420px;">
       </div>
-      <div class="field">
-        <label>Refresh interval (minutes, minimum 360 / 6h &mdash; AbuseIPDB caps this endpoint at 5 requests/day on the free tier)</label>
-        <input type="number" id="blocklistRefreshMinutes" min="360" value="720" style="max-width: 120px;">
+      <div class="two fields">
+        <div class="field">
+          <label>AbuseIPDB refresh interval (minutes, minimum 360 / 6h &mdash; caps this endpoint at 5 requests/day on the free tier)</label>
+          <input type="number" id="blocklistRefreshMinutes" min="360" value="720" style="max-width: 160px;">
+        </div>
+        <div class="field">
+          <label>FireHOL refresh interval (minutes, minimum 10 &mdash; no key, no rate limit, uses a conditional GET)</label>
+          <input type="number" id="fireholRefreshMinutes" min="10" value="60" style="max-width: 160px;">
+        </div>
       </div>
       <button class="ui button primary" id="saveBlocklistSettingsBtn">Save Blocklist Settings</button>
       <span id="blocklistSettingsSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
@@ -441,6 +447,7 @@ $(document).ready(function () {
       $('#debugMode').prop('checked', !!s.debug);
       $('#abuseipdbKey').val(s.abuseipdb_key || '');
       $('#blocklistRefreshMinutes').val(s.blocklist_refresh_minutes || 720);
+      $('#fireholRefreshMinutes').val(s.firehol_refresh_minutes || 60);
     }});
   }
 
@@ -465,10 +472,12 @@ $(document).ready(function () {
     $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
       s.abuseipdb_key = $('#abuseipdbKey').val().trim();
       s.blocklist_refresh_minutes = parseInt($('#blocklistRefreshMinutes').val(), 10) || 720;
+      s.firehol_refresh_minutes = parseInt($('#fireholRefreshMinutes').val(), 10) || 60;
       $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
         success: function () {
           currentSettings.abuseipdb_key = s.abuseipdb_key;
           currentSettings.blocklist_refresh_minutes = s.blocklist_refresh_minutes;
+          currentSettings.firehol_refresh_minutes = s.firehol_refresh_minutes;
           $('#blocklistSettingsSavedMsg').show().delay(1500).fadeOut();
         },
         error: function (xhr) { alert('Failed to save blocklist settings: ' + xhr.responseText); }

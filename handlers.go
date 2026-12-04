@@ -44,9 +44,15 @@ func handlePostSettings(w http.ResponseWriter, r *http.Request) {
 	if s.BlocklistRefreshMinutes <= 0 {
 		s.BlocklistRefreshMinutes = defaultSettings().BlocklistRefreshMinutes
 	} else if s.BlocklistRefreshMinutes < 360 {
-		// Floors to 6h server-side too, matching blocklistMinInterval, so a
+		// Floors to 6h server-side too, matching abuseIPDBMinInterval, so a
 		// too-low value saved straight via the API can't bypass the cap.
 		s.BlocklistRefreshMinutes = 360
+	}
+	if s.FireholRefreshMinutes <= 0 {
+		s.FireholRefreshMinutes = defaultSettings().FireholRefreshMinutes
+	} else if s.FireholRefreshMinutes < 10 {
+		// Floors to 10m server-side too, matching fireholMinInterval.
+		s.FireholRefreshMinutes = 10
 	}
 	if err := saveSettings(s); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)

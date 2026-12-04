@@ -33,6 +33,19 @@ func (c *blocklistCache) lookup(ip string) (string, bool) {
 	return reason, ok
 }
 
+// ipsCopy returns a snapshot of the cached IPs, for comparing against
+// Zoraxy's own blacklist (how much of this list is genuinely new coverage
+// vs. IPs the rule engine already caught).
+func (c *blocklistCache) ipsCopy() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]string, 0, len(c.ips))
+	for ip := range c.ips {
+		out = append(out, ip)
+	}
+	return out
+}
+
 func (c *blocklistCache) set(ips map[string]string, fetchErr error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -466,6 +466,9 @@ $(document).ready(function () {
         return;
       }
       let txt = bl.count + ' IPs cached, last refreshed ' + new Date(bl.fetched_at).toLocaleString();
+      if (typeof bl.net_new === 'number') {
+        txt += ' — ' + bl.already_blacklisted + ' already caught by your rule engine, ' + bl.net_new + ' net-new coverage';
+      }
       if (bl.last_error) txt += ' — most recent attempt since then failed: ' + bl.last_error;
       $('#blocklistCacheStatus').text(txt);
     }});

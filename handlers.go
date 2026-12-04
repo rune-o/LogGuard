@@ -278,6 +278,12 @@ func handleHistory(w http.ResponseWriter, r *http.Request) {
 // for the UI's status line -- never the IPs themselves, just the count and
 // freshness, same "don't ship the whole list to the browser" principle as
 // the Zoraxy blacklist endpoints above.
+//
+// It also reports how much of the cached AbuseIPDB list is already covered
+// by Zoraxy's own blacklist (i.e. already caught by the rule engine or a
+// manual block) vs. genuinely new coverage -- the useful signal for judging
+// whether this second engine is pulling its weight before trusting it to
+// enforce, rather than just duplicating what the rule engine already does.
 func handleBlocklistStatus(w http.ResponseWriter, r *http.Request) {
 	count, fetchedAt, lastAttempt, lastErr := globalBlocklist.snapshot()
 	resp := map[string]interface{}{"count": count}
@@ -290,6 +296,20 @@ func handleBlocklistStatus(w http.ResponseWriter, r *http.Request) {
 	if lastErr != "" {
 		resp["last_error"] = lastErr
 	}
+
+	if count > 0 {
+		if live, err := liveBlacklistListIPs(); err == nil {
+			overlap := 0
+			for _, ip := range globalBlocklist.ipsCopy() {
+				if _, ok := live[ip]; ok {
+					overlap++
+				}
+			}
+			resp["already_blacklisted"] = overlap
+			resp["net_new"] = count - overlap
+		}
+	}
+
 	writeJSON(w, http.StatusOK, resp)
 }
 

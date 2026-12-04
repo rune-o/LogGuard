@@ -280,6 +280,17 @@ $(document).ready(function () {
 
   let lastScanResult = null;
 
+  // All timestamps from the backend are UTC; render them in Europe/Oslo
+  // regardless of the viewing device's own timezone.
+  function formatOsloTime(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleString(undefined, { timeZone: 'Europe/Oslo' });
+    } catch (e) {
+      return iso;
+    }
+  }
+
   function parseIPList(text) {
     return text.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
   }
@@ -350,7 +361,7 @@ $(document).ready(function () {
     list.forEach(function (e) {
       const ip = e.ips && e.ips.length ? e.ips[0] : '?';
       const ok = e.succeeded ? '<span style="color:var(--lg-green);">ok</span>' : '<span style="color:var(--lg-red);">' + (e.error || 'failed') + '</span>';
-      html += '<div class="lg-hist-row">' + e.time + ' &mdash; <b>' + e.action + '</b> &mdash; ' + ip +
+      html += '<div class="lg-hist-row">' + formatOsloTime(e.time) + ' &mdash; <b>' + e.action + '</b> &mdash; ' + ip +
         ' &mdash; ' + (e.note || '') + ' &mdash; ' + ok + '</div>';
     });
     container.html(html);
@@ -385,7 +396,7 @@ $(document).ready(function () {
         $.ajax({ url: './api/history', type: 'GET', success: function (h) {
           const edgeBlocks = (h || []).filter(e => (e.action === 'live-block' || e.action === 'blocklist-block') && e.succeeded).length;
           const lastEntry = (h || []).length ? h[h.length - 1] : null;
-          const lastUpdated = lastEntry ? new Date(lastEntry.time).toLocaleString() : 'Never';
+          const lastUpdated = lastEntry ? formatOsloTime(lastEntry.time) : 'Never';
           const blCacheText = (bl && bl.count) ? bl.count + ' IPs' : '0 IPs';
           $('#topStats').html(
             '<div class="lg-stat-tile"><span class="lg-stat-label">Live Protection</span>' +
@@ -465,7 +476,7 @@ $(document).ready(function () {
         $('#blocklistCacheStatus').text('No successful refresh yet.' + (bl && bl.last_error ? ' Last attempt failed: ' + bl.last_error : ''));
         return;
       }
-      let txt = bl.count + ' IPs cached, last refreshed ' + new Date(bl.fetched_at).toLocaleString();
+      let txt = bl.count + ' IPs cached, last refreshed ' + formatOsloTime(bl.fetched_at);
       if (typeof bl.net_new === 'number') {
         txt += ' — ' + bl.already_blacklisted + ' already caught by your rule engine, ' + bl.net_new + ' net-new coverage';
       }
@@ -618,7 +629,7 @@ $(document).ready(function () {
       if (!h || h.length === 0) { $('#historyList').html('<p class="lg-muted">No actions yet.</p>'); return; }
       let html = '';
       h.slice().reverse().forEach(function (e) {
-        html += '<div class="lg-hist-row">' + e.time + ' &mdash; <b>' + e.action + '</b> &mdash; ' +
+        html += '<div class="lg-hist-row">' + formatOsloTime(e.time) + ' &mdash; <b>' + e.action + '</b> &mdash; ' +
           (e.ips ? e.ips.length + ' IP(s)' : '') + ' &mdash; ' +
           (e.succeeded ? '<span style="color:#21ba45;">ok</span>' : '<span style="color:#db2828;">' + (e.error || 'failed') + '</span>') +
           '</div>';

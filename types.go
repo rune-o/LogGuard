@@ -28,27 +28,32 @@ const (
 
 // Settings is LogGuard's own configuration, persisted next to the plugin binary.
 type Settings struct {
-	LogFolder      string   `json:"log_folder"`
-	AccessRuleFile string   `json:"access_rule_file"`
-	DockerSocket   string   `json:"docker_socket"`
-	ContainerName  string   `json:"container_name"`
-	ScoreThreshold int      `json:"score_threshold"`
-	CustomBadPaths []string `json:"custom_bad_paths"`
-	ExcludeIPs     []string `json:"exclude_ips"` // IPs/CIDRs the user never wants auto-flagged
-	LiveMode       string   `json:"live_mode"`   // "off" | "monitor" | "enforce"
-	Debug          bool     `json:"debug"`       // print every sniff decision to stdout (docker logs)
+	LogFolder               string   `json:"log_folder"`
+	AccessRuleFile          string   `json:"access_rule_file"`
+	DockerSocket            string   `json:"docker_socket"`
+	ContainerName           string   `json:"container_name"`
+	ScoreThreshold          int      `json:"score_threshold"`
+	CustomBadPaths          []string `json:"custom_bad_paths"`
+	ExcludeIPs              []string `json:"exclude_ips"`    // IPs/CIDRs the user never wants auto-flagged
+	LiveMode                string   `json:"live_mode"`      // "off" | "monitor" | "enforce" -- curated rule engine
+	BlocklistMode           string   `json:"blocklist_mode"` // "off" | "monitor" | "enforce" -- public IP-reputation list, independent of LiveMode
+	AbuseIPDBKey            string   `json:"abuseipdb_key"`
+	BlocklistRefreshMinutes int      `json:"blocklist_refresh_minutes"`
+	Debug                   bool     `json:"debug"` // print every sniff decision to stdout (docker logs)
 }
 
 func defaultSettings() Settings {
 	return Settings{
-		LogFolder:      "/opt/zoraxy/config/log",
-		AccessRuleFile: "/opt/zoraxy/config/conf/access/default.json",
-		DockerSocket:   "/var/run/docker.sock",
-		ContainerName:  "zoraxy",
-		ScoreThreshold: 30,
-		CustomBadPaths: []string{},
-		ExcludeIPs:     []string{},
-		LiveMode:       liveModeMonitor,
+		LogFolder:               "/opt/zoraxy/config/log",
+		AccessRuleFile:          "/opt/zoraxy/config/conf/access/default.json",
+		DockerSocket:            "/var/run/docker.sock",
+		ContainerName:           "zoraxy",
+		ScoreThreshold:          30,
+		CustomBadPaths:          []string{},
+		ExcludeIPs:              []string{},
+		LiveMode:                liveModeMonitor,
+		BlocklistMode:           liveModeMonitor,
+		BlocklistRefreshMinutes: 60,
 	}
 }
 

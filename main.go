@@ -79,8 +79,10 @@ func main() {
 	embedWebRouter.HandleFunc("/api/blacklist-count", handleBlacklistCount, nil)
 	embedWebRouter.HandleFunc("/api/blacklist-search", handleBlacklistSearch, nil)
 	embedWebRouter.HandleFunc("/api/unblock", handleUnblock, nil)
+	embedWebRouter.HandleFunc("/api/blocklist-status", handleBlocklistStatus, nil)
 
 	registerCaptureHandlers()
+	startBlocklistRefresher()
 
 	http.Handle(UI_PATH, embedWebRouter.Handler())
 	addr := "127.0.0.1:" + strconv.Itoa(runtimeCfg.Port)

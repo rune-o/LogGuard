@@ -38,6 +38,12 @@ func handlePostSettings(w http.ResponseWriter, r *http.Request) {
 	if s.LiveMode != liveModeOff && s.LiveMode != liveModeMonitor && s.LiveMode != liveModeEnforce {
 		s.LiveMode = liveModeMonitor
 	}
+	if s.BlocklistMode != liveModeOff && s.BlocklistMode != liveModeMonitor && s.BlocklistMode != liveModeEnforce {
+		s.BlocklistMode = liveModeMonitor
+	}
+	if s.BlocklistRefreshMinutes <= 0 {
+		s.BlocklistRefreshMinutes = defaultSettings().BlocklistRefreshMinutes
+	}
 	if err := saveSettings(s); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -266,6 +272,25 @@ func handleUnblock(w http.ResponseWriter, r *http.Request) {
 
 func handleHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, loadHistory())
+}
+
+// handleBlocklistStatus reports the public-blocklist cache's current state
+// for the UI's status line -- never the IPs themselves, just the count and
+// freshness, same "don't ship the whole list to the browser" principle as
+// the Zoraxy blacklist endpoints above.
+func handleBlocklistStatus(w http.ResponseWriter, r *http.Request) {
+	count, fetchedAt, lastAttempt, lastErr := globalBlocklist.snapshot()
+	resp := map[string]interface{}{"count": count}
+	if !fetchedAt.IsZero() {
+		resp["fetched_at"] = fetchedAt
+	}
+	if !lastAttempt.IsZero() {
+		resp["last_attempt"] = lastAttempt
+	}
+	if lastErr != "" {
+		resp["last_error"] = lastErr
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func handleBlacklistCount(w http.ResponseWriter, r *http.Request) {

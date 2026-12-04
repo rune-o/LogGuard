@@ -17,9 +17,10 @@ const (
 )
 
 type pendingMatch struct {
-	ClientIP string
-	Reason   string
-	At       time.Time
+	ClientIP        string
+	RuleReason      string // non-empty if the curated rule engine triggered this block
+	BlocklistReason string // non-empty if the public-blocklist engine triggered this block
+	At              time.Time
 }
 
 var (
@@ -88,9 +89,13 @@ func splitRequestURI(uri string) (path, query string) {
 func sniffHandler(dsfr *plugin.DynamicSniffForwardRequest) plugin.SniffResult {
 	settings := loadSettings()
 	if settings.Debug {
-		fmt.Printf("[logguard] sniff: host=%s uri=%s client=%s mode=%s\n", dsfr.Hostname, dsfr.RequestURI, dsfr.ClientIP, settings.LiveMode)
+		fmt.Printf("[logguard] sniff: host=%s uri=%s client=%s live=%s blocklist=%s\n",
+			dsfr.Hostname, dsfr.RequestURI, dsfr.ClientIP, settings.LiveMode, settings.BlocklistMode)
 	}
-	if settings.LiveMode == "" || settings.LiveMode == liveModeOff {
+
+	ruleOn := settings.LiveMode == liveModeMonitor || settings.LiveMode == liveModeEnforce
+	blocklistOn := settings.BlocklistMode == liveModeMonitor || settings.BlocklistMode == liveModeEnforce
+	if !ruleOn && !blocklistOn {
 		return plugin.SniffResultSkip
 	}
 
@@ -108,22 +113,45 @@ func sniffHandler(dsfr *plugin.DynamicSniffForwardRequest) plugin.SniffResult {
 		ua = uas[0]
 	}
 
-	matched, reason := evaluateLiveRequest(path, query, ua, settings.CustomBadPaths)
-	if !matched {
+	// The two engines are fully independent: each has its own mode and can
+	// monitor-log or enforce-block without the other being involved at all.
+	var ruleBlockReason, blocklistBlockReason string
+
+	if ruleOn {
+		if matched, reason := evaluateLiveRequest(path, query, ua, settings.CustomBadPaths); matched {
+			if settings.LiveMode == liveModeEnforce {
+				ruleBlockReason = reason
+			} else {
+				appendHistory(HistoryEntry{
+					Time: time.Now(), Action: "live-detect", IPs: []string{clientIP},
+					Note: reason + " on " + dsfr.Hostname + path, Succeeded: true,
+				})
+			}
+		}
+	}
+
+	if blocklistOn {
+		if reason, found := globalBlocklist.lookup(clientIP); found {
+			if settings.BlocklistMode == liveModeEnforce {
+				blocklistBlockReason = reason
+			} else {
+				appendHistory(HistoryEntry{
+					Time: time.Now(), Action: "blocklist-detect", IPs: []string{clientIP},
+					Note: reason + " on " + dsfr.Hostname + path, Succeeded: true,
+				})
+			}
+		}
+	}
+
+	if ruleBlockReason == "" && blocklistBlockReason == "" {
 		return plugin.SniffResultSkip
 	}
 
-	if settings.LiveMode == liveModeMonitor {
-		appendHistory(HistoryEntry{
-			Time: time.Now(), Action: "live-detect", IPs: []string{clientIP},
-			Note: reason + " on " + dsfr.Hostname + path, Succeeded: true,
-		})
-		return plugin.SniffResultSkip
-	}
-
-	// enforce mode: capture this request so the ingress handler can block it
-	// before it ever reaches the real origin server.
-	rememberPending(dsfr.GetRequestUUID(), pendingMatch{ClientIP: clientIP, Reason: reason, At: time.Now()})
+	// enforce mode (either engine, or both): capture this request so the
+	// ingress handler can block it before it ever reaches the real origin.
+	rememberPending(dsfr.GetRequestUUID(), pendingMatch{
+		ClientIP: clientIP, RuleReason: ruleBlockReason, BlocklistReason: blocklistBlockReason, At: time.Now(),
+	})
 	return plugin.SniffResultAccept
 }
 
@@ -142,15 +170,27 @@ func captureIngressHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go func(ip, reason string) {
-		comment := "LogGuard live-block: " + reason + " @ " + time.Now().UTC().Format(time.RFC3339)
-		err := liveBlacklistAddIP(ip, comment)
-		hist := HistoryEntry{Time: time.Now(), Action: "live-block", IPs: []string{ip}, Note: reason, Succeeded: err == nil}
-		if err != nil {
-			hist.Error = err.Error()
+	go func(ip, ruleReason, blocklistReason string) {
+		var reasons []string
+		if ruleReason != "" {
+			reasons = append(reasons, ruleReason)
 		}
-		appendHistory(hist)
-	}(match.ClientIP, match.Reason)
+		if blocklistReason != "" {
+			reasons = append(reasons, blocklistReason)
+		}
+		comment := "LogGuard live-block: " + strings.Join(reasons, "; ") + " @ " + time.Now().UTC().Format(time.RFC3339)
+		err := liveBlacklistAddIP(ip, comment)
+		errStr := ""
+		if err != nil {
+			errStr = err.Error()
+		}
+		if ruleReason != "" {
+			appendHistory(HistoryEntry{Time: time.Now(), Action: "live-block", IPs: []string{ip}, Note: ruleReason, Succeeded: err == nil, Error: errStr})
+		}
+		if blocklistReason != "" {
+			appendHistory(HistoryEntry{Time: time.Now(), Action: "blocklist-block", IPs: []string{ip}, Note: blocklistReason, Succeeded: err == nil, Error: errStr})
+		}
+	}(match.ClientIP, match.RuleReason, match.BlocklistReason)
 }
 
 func registerCaptureHandlers() {

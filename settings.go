@@ -65,6 +65,15 @@ func loadSettings() Settings {
 	if loaded.LiveMode == liveModeOff || loaded.LiveMode == liveModeMonitor || loaded.LiveMode == liveModeEnforce {
 		s.LiveMode = loaded.LiveMode
 	}
+	if loaded.BlocklistMode == liveModeOff || loaded.BlocklistMode == liveModeMonitor || loaded.BlocklistMode == liveModeEnforce {
+		s.BlocklistMode = loaded.BlocklistMode
+	}
+	if loaded.AbuseIPDBKey != "" {
+		s.AbuseIPDBKey = loaded.AbuseIPDBKey
+	}
+	if loaded.BlocklistRefreshMinutes > 0 {
+		s.BlocklistRefreshMinutes = loaded.BlocklistRefreshMinutes
+	}
 	s.Debug = loaded.Debug
 	return s
 }

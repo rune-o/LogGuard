@@ -140,6 +140,44 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
     <div id="liveActivityList" style="margin-top: 10px;"></div>
   </div>
 
+  <div class="lg-card">
+    <h3 class="ui header">Public Blocklist (AbuseIPDB)</h3>
+    <p class="lg-muted">
+      Checks every request's source IP against AbuseIPDB's community-reported malicious-IP list,
+      refreshed periodically in the background &mdash; no network call per request, just a lookup
+      against a cached list. Fully independent of Live Protection above: either can be off, Monitor,
+      or Enforce regardless of what the other is set to.
+    </p>
+    <div class="ui form">
+      <div class="field">
+        <label>AbuseIPDB API key</label>
+        <input type="password" id="abuseipdbKey" placeholder="API key" style="max-width: 420px;">
+      </div>
+      <div class="field">
+        <label>Refresh interval (minutes, minimum 15 &mdash; AbuseIPDB's own list only updates roughly daily)</label>
+        <input type="number" id="blocklistRefreshMinutes" min="15" value="60" style="max-width: 120px;">
+      </div>
+      <button class="ui button primary" id="saveBlocklistSettingsBtn">Save Blocklist Settings</button>
+      <span id="blocklistSettingsSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
+    </div>
+    <div class="ui form" style="margin-top:16px;">
+      <div class="grouped fields">
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="blocklistMode" value="off" id="blocklistModeOff"><label for="blocklistModeOff">Off</label>
+        </div></div>
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="blocklistMode" value="monitor" id="blocklistModeMonitor"><label for="blocklistModeMonitor">Monitor only (log, don't block)</label>
+        </div></div>
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="blocklistMode" value="enforce" id="blocklistModeEnforce"><label for="blocklistModeEnforce">Enforce (block + auto-blacklist)</label>
+        </div></div>
+      </div>
+      <button class="ui button primary" id="saveBlocklistModeBtn">Save Blocklist Mode</button>
+      <span id="blocklistModeSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
+    </div>
+    <p class="lg-muted" id="blocklistCacheStatus" style="margin-top:14px;">Loading cache status...</p>
+  </div>
+
   <div id="liveActivityModalOverlay" class="lg-modal-overlay">
     <div class="lg-modal">
       <div class="lg-modal-header">
@@ -320,7 +358,7 @@ $(document).ready(function () {
 
   function refreshLiveActivity() {
     $.ajax({ url: './api/history', type: 'GET', success: function (h) {
-      lastLiveActivity = (h || []).filter(e => e.action && e.action.indexOf('live-') === 0).slice().reverse();
+      lastLiveActivity = (h || []).filter(e => e.action && (e.action.indexOf('live-') === 0 || e.action.indexOf('blocklist-') === 0)).slice().reverse();
       renderLiveRows(lastLiveActivity.slice(0, 20), $('#liveActivityList'));
     }});
   }
@@ -343,20 +381,27 @@ $(document).ready(function () {
 
   function renderStats() {
     $.ajax({ url: './api/blacklist-count', type: 'GET', success: function (d) {
-      $.ajax({ url: './api/history', type: 'GET', success: function (h) {
-        const liveBlocks = (h || []).filter(e => e.action === 'live-block' && e.succeeded).length;
-        const lastEntry = (h || []).length ? h[h.length - 1] : null;
-        const lastUpdated = lastEntry ? new Date(lastEntry.time).toLocaleString() : 'Never';
-        $('#topStats').html(
-          '<div class="lg-stat-tile"><span class="lg-stat-label">Live Protection</span>' +
-            '<span class="lg-stat-value">' + liveModeBadge(currentSettings.live_mode || 'off') + '</span></div>' +
-          '<div class="lg-stat-tile"><span class="lg-stat-label">Blacklisted IPs</span>' +
-            '<span class="lg-stat-value">' + d.blacklisted_ips + '</span></div>' +
-          '<div class="lg-stat-tile"><span class="lg-stat-label">Blocked at the edge</span>' +
-            '<span class="lg-stat-value">' + liveBlocks + '</span></div>' +
-          '<div class="lg-stat-tile"><span class="lg-stat-label">Last activity</span>' +
-            '<span class="lg-stat-value" style="font-size:16px;">' + lastUpdated + '</span></div>'
-        );
+      $.ajax({ url: './api/blocklist-status', type: 'GET', success: function (bl) {
+        $.ajax({ url: './api/history', type: 'GET', success: function (h) {
+          const edgeBlocks = (h || []).filter(e => (e.action === 'live-block' || e.action === 'blocklist-block') && e.succeeded).length;
+          const lastEntry = (h || []).length ? h[h.length - 1] : null;
+          const lastUpdated = lastEntry ? new Date(lastEntry.time).toLocaleString() : 'Never';
+          const blCacheText = (bl && bl.count) ? bl.count + ' IPs' : '0 IPs';
+          $('#topStats').html(
+            '<div class="lg-stat-tile"><span class="lg-stat-label">Live Protection</span>' +
+              '<span class="lg-stat-value">' + liveModeBadge(currentSettings.live_mode || 'off') + '</span></div>' +
+            '<div class="lg-stat-tile"><span class="lg-stat-label">Public Blocklist</span>' +
+              '<span class="lg-stat-value">' + liveModeBadge(currentSettings.blocklist_mode || 'off') + '</span></div>' +
+            '<div class="lg-stat-tile"><span class="lg-stat-label">Blacklisted IPs</span>' +
+              '<span class="lg-stat-value">' + d.blacklisted_ips + '</span></div>' +
+            '<div class="lg-stat-tile"><span class="lg-stat-label">Blocklist cache</span>' +
+              '<span class="lg-stat-value" style="font-size:16px;">' + blCacheText + '</span></div>' +
+            '<div class="lg-stat-tile"><span class="lg-stat-label">Blocked at the edge</span>' +
+              '<span class="lg-stat-value">' + edgeBlocks + '</span></div>' +
+            '<div class="lg-stat-tile"><span class="lg-stat-label">Last activity</span>' +
+              '<span class="lg-stat-value" style="font-size:16px;">' + lastUpdated + '</span></div>'
+          );
+        }});
       }});
     }});
   }
@@ -377,6 +422,52 @@ $(document).ready(function () {
       $('#customBadPaths').val((s.custom_bad_paths || []).join('\n'));
       $('#excludeIPs').val((s.exclude_ips || []).join('\n'));
       $('#debugMode').prop('checked', !!s.debug);
+      $('#abuseipdbKey').val(s.abuseipdb_key || '');
+      $('#blocklistRefreshMinutes').val(s.blocklist_refresh_minutes || 60);
+    }});
+  }
+
+  function loadBlocklistMode() {
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      $('input[name=blocklistMode][value=' + (s.blocklist_mode || 'monitor') + ']').prop('checked', true);
+    }});
+  }
+
+  $('#saveBlocklistModeBtn').on('click', function () {
+    const mode = $('input[name=blocklistMode]:checked').val();
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      s.blocklist_mode = mode;
+      $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
+        success: function () { currentSettings.blocklist_mode = mode; renderStats(); $('#blocklistModeSavedMsg').show().delay(1500).fadeOut(); },
+        error: function (xhr) { alert('Failed to save blocklist mode: ' + xhr.responseText); }
+      });
+    }});
+  });
+
+  $('#saveBlocklistSettingsBtn').on('click', function () {
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      s.abuseipdb_key = $('#abuseipdbKey').val().trim();
+      s.blocklist_refresh_minutes = parseInt($('#blocklistRefreshMinutes').val(), 10) || 60;
+      $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
+        success: function () {
+          currentSettings.abuseipdb_key = s.abuseipdb_key;
+          currentSettings.blocklist_refresh_minutes = s.blocklist_refresh_minutes;
+          $('#blocklistSettingsSavedMsg').show().delay(1500).fadeOut();
+        },
+        error: function (xhr) { alert('Failed to save blocklist settings: ' + xhr.responseText); }
+      });
+    }});
+  });
+
+  function refreshBlocklistStatus() {
+    $.ajax({ url: './api/blocklist-status', type: 'GET', success: function (bl) {
+      if (!bl || !bl.fetched_at) {
+        $('#blocklistCacheStatus').text('No successful refresh yet.' + (bl && bl.last_error ? ' Last attempt failed: ' + bl.last_error : ''));
+        return;
+      }
+      let txt = bl.count + ' IPs cached, last refreshed ' + new Date(bl.fetched_at).toLocaleString();
+      if (bl.last_error) txt += ' — most recent attempt since then failed: ' + bl.last_error;
+      $('#blocklistCacheStatus').text(txt);
     }});
   }
 
@@ -537,9 +628,11 @@ $(document).ready(function () {
   loadStats();
   loadSettings();
   loadLiveMode();
+  loadBlocklistMode();
   refreshLogs();
   refreshHistory();
   refreshLiveActivity();
+  refreshBlocklistStatus();
 });
 </script>
 </body>

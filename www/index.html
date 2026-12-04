@@ -154,8 +154,8 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
         <input type="password" id="abuseipdbKey" placeholder="API key" style="max-width: 420px;">
       </div>
       <div class="field">
-        <label>Refresh interval (minutes, minimum 15 &mdash; AbuseIPDB's own list only updates roughly daily)</label>
-        <input type="number" id="blocklistRefreshMinutes" min="15" value="60" style="max-width: 120px;">
+        <label>Refresh interval (minutes, minimum 360 / 6h &mdash; AbuseIPDB caps this endpoint at 5 requests/day on the free tier)</label>
+        <input type="number" id="blocklistRefreshMinutes" min="360" value="720" style="max-width: 120px;">
       </div>
       <button class="ui button primary" id="saveBlocklistSettingsBtn">Save Blocklist Settings</button>
       <span id="blocklistSettingsSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
@@ -434,7 +434,7 @@ $(document).ready(function () {
       $('#excludeIPs').val((s.exclude_ips || []).join('\n'));
       $('#debugMode').prop('checked', !!s.debug);
       $('#abuseipdbKey').val(s.abuseipdb_key || '');
-      $('#blocklistRefreshMinutes').val(s.blocklist_refresh_minutes || 60);
+      $('#blocklistRefreshMinutes').val(s.blocklist_refresh_minutes || 720);
     }});
   }
 
@@ -458,7 +458,7 @@ $(document).ready(function () {
   $('#saveBlocklistSettingsBtn').on('click', function () {
     $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
       s.abuseipdb_key = $('#abuseipdbKey').val().trim();
-      s.blocklist_refresh_minutes = parseInt($('#blocklistRefreshMinutes').val(), 10) || 60;
+      s.blocklist_refresh_minutes = parseInt($('#blocklistRefreshMinutes').val(), 10) || 720;
       $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
         success: function () {
           currentSettings.abuseipdb_key = s.abuseipdb_key;

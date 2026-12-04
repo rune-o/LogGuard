@@ -53,7 +53,7 @@ func defaultSettings() Settings {
 		ExcludeIPs:              []string{},
 		LiveMode:                liveModeMonitor,
 		BlocklistMode:           liveModeMonitor,
-		BlocklistRefreshMinutes: 60,
+		BlocklistRefreshMinutes: 720, // 12h: 2 calls/day, well under AbuseIPDB's 5/day cap on this endpoint
 	}
 }
 

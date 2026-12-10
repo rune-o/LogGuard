@@ -52,12 +52,16 @@ func loadSettings() Settings {
 	if loaded.AccessRuleFile != "" {
 		s.AccessRuleFile = loaded.AccessRuleFile
 	}
+	if loaded.RestartMethod == restartMethodDocker || loaded.RestartMethod == restartMethodCommand || loaded.RestartMethod == restartMethodNone {
+		s.RestartMethod = loaded.RestartMethod
+	}
 	if loaded.DockerSocket != "" {
 		s.DockerSocket = loaded.DockerSocket
 	}
 	if loaded.ContainerName != "" {
 		s.ContainerName = loaded.ContainerName
 	}
+	s.RestartCommand = loaded.RestartCommand
 	if loaded.ScoreThreshold > 0 {
 		s.ScoreThreshold = loaded.ScoreThreshold
 	}

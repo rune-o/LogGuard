@@ -7,14 +7,50 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"time"
 )
 
+// Restart method for applying access-rule changes that aren't picked up live.
+const (
+	restartMethodDocker  = "docker"  // restart a named container over the Docker Engine API
+	restartMethodCommand = "command" // run an arbitrary shell command (e.g. systemctl restart zoraxy)
+	restartMethodNone    = "none"    // restart disabled; edits still land in the access-rule file
+)
+
+// restartZoraxy applies s.RestartMethod. It is expected and fine for the
+// docker method to return a connection-level error even on success: when the
+// plugin's own container is the one being restarted, the daemon may tear down
+// the connection (and the plugin process itself) before the response is read.
+func restartZoraxy(s Settings) error {
+	switch s.RestartMethod {
+	case restartMethodCommand:
+		return runRestartCommand(s.RestartCommand)
+	case restartMethodNone:
+		return fmt.Errorf("restart is disabled in settings (restart_method = none)")
+	default: // restartMethodDocker, and empty string for settings saved before this field existed
+		return restartContainer(s.DockerSocket, s.ContainerName)
+	}
+}
+
+// runRestartCommand runs cmdline through the shell, for init systems that
+// aren't Docker (systemd, OpenRC, a custom script, ...). cmdline is trusted
+// admin-supplied config, the same trust level as docker_socket already has.
+func runRestartCommand(cmdline string) error {
+	if cmdline == "" {
+		return fmt.Errorf("restart_method is \"command\" but restart_command is empty")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "sh", "-c", cmdline).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("restart command failed: %w: %s", err, string(out))
+	}
+	return nil
+}
+
 // restartContainer asks the Docker daemon, over socketPath, to restart the
-// container named containerName. It is expected and fine for this to return a
-// connection-level error even on success: when the plugin's own container is
-// the one being restarted, the daemon may tear down the connection (and the
-// plugin process itself) before the HTTP response is read back.
+// container named containerName.
 func restartContainer(socketPath, containerName string) error {
 	tr := &http.Transport{
 		DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {

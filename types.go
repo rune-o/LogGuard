@@ -30,8 +30,10 @@ const (
 type Settings struct {
 	LogFolder               string   `json:"log_folder"`
 	AccessRuleFile          string   `json:"access_rule_file"`
+	RestartMethod           string   `json:"restart_method"` // "docker" | "command" | "none"
 	DockerSocket            string   `json:"docker_socket"`
 	ContainerName           string   `json:"container_name"`
+	RestartCommand          string   `json:"restart_command"` // shell command run when RestartMethod is "command"
 	ScoreThreshold          int      `json:"score_threshold"`
 	CustomBadPaths          []string `json:"custom_bad_paths"`
 	ExcludeIPs              []string `json:"exclude_ips"`    // IPs/CIDRs the user never wants auto-flagged
@@ -53,6 +55,7 @@ func defaultSettings() Settings {
 	return Settings{
 		LogFolder:               "/opt/zoraxy/config/log",
 		AccessRuleFile:          "/opt/zoraxy/config/conf/access/default.json",
+		RestartMethod:           restartMethodDocker,
 		DockerSocket:            "/var/run/docker.sock",
 		ContainerName:           "zoraxy",
 		ScoreThreshold:          30,

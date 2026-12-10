@@ -54,11 +54,11 @@ body { background-color: var(--lg-bg); }
 .lg-badge.lg-green { background: var(--lg-green-bg); color: var(--lg-green); }
 .lg-badge.lg-amber { background: var(--lg-amber-bg); color: var(--lg-amber); }
 
-.lg-wrap .ui.button { border-radius: 6px; font-weight: 600; box-shadow: none !important; }
+.lg-wrap .ui.button, .lg-modal-overlay .ui.button { border-radius: 6px; font-weight: 600; box-shadow: none !important; }
 .lg-wrap .ui.button.primary { background-color: var(--lg-accent); color: #fff; }
 .lg-wrap .ui.button.primary:hover { background-color: var(--lg-accent-hover); }
-.lg-wrap .ui.button.basic { background-color: transparent !important; color: var(--lg-text) !important; border: 1px solid var(--lg-border); }
-.lg-wrap .ui.button.basic:hover { background-color: var(--lg-tile-bg) !important; }
+.lg-wrap .ui.button.basic, .lg-modal-overlay .ui.button.basic { background-color: transparent !important; color: var(--lg-text) !important; border: 1px solid var(--lg-border); }
+.lg-wrap .ui.button.basic:hover, .lg-modal-overlay .ui.button.basic:hover { background-color: var(--lg-tile-bg) !important; }
 .lg-wrap .ui.button.red { background-color: var(--lg-red); color: #fff; }
 
 .lg-wrap input[type=text], .lg-wrap input[type=number], .lg-wrap textarea.lg-textarea {
@@ -85,7 +85,8 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
 
 .lg-modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); align-items: center; justify-content: center; z-index: 1000; }
 .lg-modal-overlay.lg-open { display: flex; }
-.lg-modal { background-color: var(--lg-card-bg); border: 1px solid var(--lg-border); border-radius: 10px; width: min(760px, 92vw); max-height: 80vh; display: flex; flex-direction: column; padding: 20px; }
+.lg-modal { background-color: var(--lg-card-bg); border: 1px solid var(--lg-border); border-radius: 10px; width: min(760px, 92vw); max-height: 80vh; display: flex; flex-direction: column; padding: 20px; color: var(--lg-text); }
+.lg-modal h3.ui.header { color: var(--lg-text); font-weight: 700; }
 .lg-modal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .lg-modal-body { overflow-y: auto; }
 </style>
@@ -302,7 +303,15 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
             <label>Access rule file to update</label>
             <input type="text" id="accessRuleFile" placeholder="/opt/zoraxy/config/conf/access/default.json">
           </div>
-          <div class="two fields">
+          <div class="field">
+            <label>How to restart Zoraxy (only needed when a blacklist edit can't take effect live)</label>
+            <select id="restartMethod" class="ui dropdown" style="max-width: 260px;">
+              <option value="docker">Docker container</option>
+              <option value="command">Shell command (systemd, OpenRC, custom script, ...)</option>
+              <option value="none">Don't restart (standalone, no automatic restart available)</option>
+            </select>
+          </div>
+          <div class="two fields" id="restartMethodDockerFields">
             <div class="field">
               <label>Docker socket</label>
               <input type="text" id="dockerSocket" placeholder="/var/run/docker.sock">
@@ -311,6 +320,10 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
               <label>Container name to restart</label>
               <input type="text" id="containerName" placeholder="zoraxy">
             </div>
+          </div>
+          <div class="field" id="restartMethodCommandField">
+            <label>Restart command (runs via <code>sh -c</code> &mdash; trusted admin config, same as the Docker socket above)</label>
+            <input type="text" id="restartCommand" placeholder="systemctl restart zoraxy">
           </div>
           <div class="field">
             <label>Score threshold (flag IPs scoring at or above this)</label>
@@ -614,6 +627,13 @@ $(document).ready(function () {
 
   function loadStats() { renderStats(); }
 
+  function updateRestartMethodFields() {
+    const m = $('#restartMethod').val();
+    $('#restartMethodDockerFields').toggle(m === 'docker');
+    $('#restartMethodCommandField').toggle(m === 'command');
+  }
+  $('#restartMethod').on('change', updateRestartMethodFields);
+
   let currentSettings = {};
 
   function loadSettings() {
@@ -622,8 +642,11 @@ $(document).ready(function () {
       renderStats();
       $('#logFolder').val(s.log_folder);
       $('#accessRuleFile').val(s.access_rule_file);
+      $('#restartMethod').val(s.restart_method || 'docker');
       $('#dockerSocket').val(s.docker_socket);
       $('#containerName').val(s.container_name);
+      $('#restartCommand').val(s.restart_command || '');
+      updateRestartMethodFields();
       $('#scoreThreshold').val(s.score_threshold);
       $('#customBadPaths').val((s.custom_bad_paths || []).join('\n'));
       $('#excludeIPs').val((s.exclude_ips || []).join('\n'));
@@ -766,8 +789,10 @@ $(document).ready(function () {
     const payload = Object.assign({}, currentSettings, {
       log_folder: $('#logFolder').val().trim(),
       access_rule_file: $('#accessRuleFile').val().trim(),
+      restart_method: $('#restartMethod').val(),
       docker_socket: $('#dockerSocket').val().trim(),
       container_name: $('#containerName').val().trim(),
+      restart_command: $('#restartCommand').val().trim(),
       score_threshold: parseInt($('#scoreThreshold').val(), 10) || 30,
       custom_bad_paths: $('#customBadPaths').val().split('\n').map(s => s.trim()).filter(Boolean),
       exclude_ips: $('#excludeIPs').val().split('\n').map(s => s.trim()).filter(Boolean),

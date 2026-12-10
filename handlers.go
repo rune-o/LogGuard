@@ -191,7 +191,7 @@ func handleBlock(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Restart {
-		rerr := restartContainer(s.DockerSocket, s.ContainerName)
+		rerr := restartZoraxy(s)
 		rh := HistoryEntry{Time: time.Now(), Action: "restart", Succeeded: rerr == nil}
 		if rerr != nil {
 			rh.Error = rerr.Error()
@@ -211,7 +211,7 @@ func handleRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := loadSettings()
-	err := restartContainer(s.DockerSocket, s.ContainerName)
+	err := restartZoraxy(s)
 	hist := HistoryEntry{Time: time.Now(), Action: "restart", Succeeded: err == nil}
 	if err != nil {
 		hist.Error = err.Error()

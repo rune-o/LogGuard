@@ -25,13 +25,14 @@ func dataDir() string {
 	return filepath.Dir(resolved)
 }
 
-var (
-	settingsMu sync.Mutex
-	historyMu  sync.Mutex
-)
+var settingsMu sync.Mutex
 
 func settingsPath() string { return filepath.Join(dataDir(), "logguard-settings.json") }
-func historyPath() string  { return filepath.Join(dataDir(), "logguard-history.json") }
+
+// historyPath is the old flat-file history store, superseded by the SQLite
+// database in db.go. Kept only as the source path for the one-time
+// migration on first startup after upgrading past that change.
+func historyPath() string { return filepath.Join(dataDir(), "logguard-history.json") }
 
 func loadSettings() Settings {
 	settingsMu.Lock()
@@ -77,7 +78,23 @@ func loadSettings() Settings {
 	if loaded.FireholRefreshMinutes > 0 {
 		s.FireholRefreshMinutes = loaded.FireholRefreshMinutes
 	}
+	if loaded.RateLimitMode == liveModeOff || loaded.RateLimitMode == liveModeMonitor || loaded.RateLimitMode == liveModeEnforce {
+		s.RateLimitMode = loaded.RateLimitMode
+	}
+	if loaded.RateLimitPerMinute > 0 {
+		s.RateLimitPerMinute = loaded.RateLimitPerMinute
+	}
+	if loaded.ExternalMode == liveModeOff || loaded.ExternalMode == liveModeMonitor || loaded.ExternalMode == liveModeEnforce {
+		s.ExternalMode = loaded.ExternalMode
+	}
+	if loaded.ExternalToken != "" {
+		s.ExternalToken = loaded.ExternalToken
+	}
 	s.Debug = loaded.Debug
+	if loaded.HistoryRetentionDays > 0 {
+		s.HistoryRetentionDays = loaded.HistoryRetentionDays
+	}
+	s.HistoryKeepForever = loaded.HistoryKeepForever
 	return s
 }
 
@@ -89,43 +106,6 @@ func saveSettings(s Settings) error {
 		return err
 	}
 	return os.WriteFile(settingsPath(), data, 0644)
-}
-
-func loadHistory() []HistoryEntry {
-	historyMu.Lock()
-	defer historyMu.Unlock()
-	data, err := os.ReadFile(historyPath())
-	if err != nil {
-		return []HistoryEntry{}
-	}
-	var h []HistoryEntry
-	if err := json.Unmarshal(data, &h); err != nil {
-		return []HistoryEntry{}
-	}
-	return h
-}
-
-func appendHistory(entry HistoryEntry) {
-	historyMu.Lock()
-	defer historyMu.Unlock()
-	data, err := os.ReadFile(historyPath())
-	var h []HistoryEntry
-	if err == nil {
-		_ = json.Unmarshal(data, &h)
-	}
-	h = append(h, entry)
-	// Live-mode blocks/detections share this same history with manual actions
-	// (block, unblock, restart), so once live protection is enabled across many
-	// hosts a small cap would let live events crowd out the manual audit trail
-	// within minutes. 2000 keeps a meaningful amount of both.
-	if len(h) > 2000 {
-		h = h[len(h)-2000:]
-	}
-	out, err := json.MarshalIndent(h, "", "  ")
-	if err != nil {
-		return
-	}
-	_ = os.WriteFile(historyPath(), out, 0644)
 }
 
 // listLogFiles scans folder for Zoraxy log files (.log and .log.gz).

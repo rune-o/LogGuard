@@ -41,6 +41,14 @@ body { background-color: var(--lg-bg); }
 .lg-stat-label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--lg-label); margin-bottom: 10px; }
 .lg-stat-value { font-size: 26px; font-weight: 700; color: var(--lg-text); line-height: 1; }
 
+.lg-stats-compact { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; margin-bottom: 0; }
+.lg-stats-compact .lg-stat-tile { padding: 10px 12px; }
+.lg-stats-compact .lg-stat-label { font-size: 9px; line-height: 1.3; margin-bottom: 7px; letter-spacing: 0.04em; }
+.lg-stats-compact .lg-stat-value { font-size: 17px; line-height: 1.2; }
+.lg-stats-summary { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); margin-bottom: 0; }
+.lg-stats-summary .lg-stat-value { font-size: 24px; }
+.lg-wrap .ui.button.basic.lg-range-active { background-color: var(--lg-accent) !important; color: #fff !important; border-color: var(--lg-accent) !important; }
+
 .lg-badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .lg-badge.lg-red { background: var(--lg-red-bg); color: var(--lg-red); }
 .lg-badge.lg-green { background: var(--lg-green-bg); color: var(--lg-green); }
@@ -90,7 +98,22 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
 <div class="lg-wrap">
   <h1 class="ui header">Log Guard</h1>
   <p class="lg-muted">Scans Zoraxy's access log for suspicious clients, lets you add them to the IP blacklist, and restarts Zoraxy to apply it.</p>
-  <div class="lg-stats" id="topStats"></div>
+
+  <div class="lg-card">
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+      <h3 class="ui header" style="margin:0;">Statistics</h3>
+      <div class="ui buttons" id="statsRangeButtons">
+        <button class="ui button basic small" data-range="24h">Last 24h</button>
+        <button class="ui button basic small" data-range="7d">Last 7 days</button>
+        <button class="ui button basic small" data-range="14d">Last 14 days</button>
+        <button class="ui button basic small lg-range-active" data-range="all">All-time</button>
+      </div>
+    </div>
+    <div class="lg-stats lg-stats-summary" id="statsSummary"></div>
+    <p class="lg-muted" style="margin: 12px 0 0; font-size: 0.85em;">Counts come from the stored action history (SQLite, retained per the "History retention" setting below).</p>
+  </div>
+
+  <div class="lg-stats lg-stats-compact" id="topStats"></div>
 
   <div class="lg-card">
     <h3 class="ui header">Look up / unblock an IP</h3>
@@ -188,6 +211,74 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
     <p class="lg-muted" id="blocklistCacheStatus" style="margin-top:14px;">Loading cache status...</p>
   </div>
 
+  <div class="lg-card">
+    <h3 class="ui header">Rate Limit (request-flood detector)</h3>
+    <p class="lg-muted">
+      Counts requests per client IP to each host in 60-second windows. A pattern-based scanner
+      hitting ordinary-looking paths at high volume won't trip the rule engine above at all &mdash;
+      this is the only engine here that looks at volume instead of content. Fully independent of
+      Live Protection and the Public Blocklist.
+    </p>
+    <div class="ui form">
+      <div class="field">
+        <label>Threshold (requests/minute from one IP to one host, minimum 10)</label>
+        <input type="number" id="rateLimitPerMinute" min="10" value="120" style="max-width: 160px;">
+      </div>
+      <button class="ui button primary" id="saveRateLimitSettingsBtn">Save Rate Limit Settings</button>
+      <span id="rateLimitSettingsSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
+    </div>
+    <div class="ui form" style="margin-top:16px;">
+      <div class="grouped fields">
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="rateLimitMode" value="off" id="rateLimitModeOff"><label for="rateLimitModeOff">Off</label>
+        </div></div>
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="rateLimitMode" value="monitor" id="rateLimitModeMonitor"><label for="rateLimitModeMonitor">Monitor only (log, don't block)</label>
+        </div></div>
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="rateLimitMode" value="enforce" id="rateLimitModeEnforce"><label for="rateLimitModeEnforce">Enforce (block + auto-blacklist)</label>
+        </div></div>
+      </div>
+      <button class="ui button primary" id="saveRateLimitModeBtn">Save Rate Limit Mode</button>
+      <span id="rateLimitModeSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
+    </div>
+  </div>
+
+  <div class="lg-card">
+    <h3 class="ui header">External Reports</h3>
+    <p class="lg-muted">
+      Lets a script elsewhere on the network (e.g. one grepping another host's own application
+      logs for brute-force login attempts &mdash; traffic Zoraxy's access log never sees) report an
+      IP straight into this same monitor/enforce pipeline, instead of editing Zoraxy's blacklist
+      file directly. POST JSON <code>{"ip": "1.2.3.4", "reason": "...", "source": "..."}</code> to
+      <code>./api/report</code> with header <code>X-LogGuard-Token: &lt;token below&gt;</code>.
+      Requests with no matching token are always rejected, even in Monitor mode.
+    </p>
+    <div class="ui form">
+      <div class="field">
+        <label>Shared token (required &mdash; requests without the matching token are rejected)</label>
+        <input type="password" id="externalToken" placeholder="shared secret" style="max-width: 420px;">
+      </div>
+      <button class="ui button primary" id="saveExternalTokenBtn">Save Token</button>
+      <span id="externalTokenSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
+    </div>
+    <div class="ui form" style="margin-top:16px;">
+      <div class="grouped fields">
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="externalMode" value="off" id="externalModeOff"><label for="externalModeOff">Off</label>
+        </div></div>
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="externalMode" value="monitor" id="externalModeMonitor"><label for="externalModeMonitor">Monitor only (log, don't block)</label>
+        </div></div>
+        <div class="field"><div class="ui radio checkbox">
+          <input type="radio" name="externalMode" value="enforce" id="externalModeEnforce"><label for="externalModeEnforce">Enforce (block + auto-blacklist)</label>
+        </div></div>
+      </div>
+      <button class="ui button primary" id="saveExternalModeBtn">Save External Reports Mode</button>
+      <span id="externalModeSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
+    </div>
+  </div>
+
   <div id="liveActivityModalOverlay" class="lg-modal-overlay">
     <div class="lg-modal">
       <div class="lg-modal-header">
@@ -239,6 +330,16 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
               <label>Debug: print every live sniff decision to the container logs (noisy &mdash; for troubleshooting only)</label>
             </div>
           </div>
+          <div class="field">
+            <label>History retention (days &mdash; older action-history entries are pruned hourly)</label>
+            <input type="number" id="historyRetentionDays" min="1" value="180" style="max-width: 120px;">
+          </div>
+          <div class="field">
+            <div class="ui checkbox">
+              <input type="checkbox" id="historyKeepForever">
+              <label>Keep history forever (ignores the retention setting above)</label>
+            </div>
+          </div>
           <button class="ui button primary" id="saveSettingsBtn">Save Settings</button>
           <span id="settingsSavedMsg" style="margin-left:10px; color: var(--lg-green); display:none;">Saved.</span>
         </div>
@@ -277,25 +378,62 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
     <div class="content">
       <div class="lg-card" style="margin-bottom:0;">
         <button class="ui button basic small" id="refreshHistoryBtn">Refresh</button>
+        <button class="ui button basic small" id="viewFullLogBtn">View / copy full log</button>
+        <p class="lg-muted" style="margin: 6px 0 0;">Showing the latest 100 entries. "View / copy full log" opens the complete audit trail as plain text.</p>
         <div id="historyList" style="margin-top: 10px;"></div>
       </div>
     </div>
   </div>
 </div>
 
+<div id="fullLogModalOverlay" class="lg-modal-overlay">
+  <div class="lg-modal" style="width: min(900px, 94vw);">
+    <div class="lg-modal-header">
+      <h3 class="ui header" style="margin:0;">Full log</h3>
+      <div>
+        <button class="ui button basic small" id="copyFullLogBtn">Select all &amp; copy</button>
+        <button class="ui button basic small" id="closeFullLogModalBtn">Close</button>
+      </div>
+    </div>
+    <p class="lg-muted" style="margin: 0 0 10px;">
+      Zoraxy loads plugin UIs in a sandboxed iframe that blocks one-click file downloads, so a direct "Download"
+      button can't work here &mdash; this box holds the full plain-text log instead. Click "Select all &amp; copy",
+      then paste into a new file (e.g. <code>logguard.log</code>) to open it in Console.
+    </p>
+    <textarea id="fullLogText" class="lg-textarea" readonly style="width:100%; height: 55vh; font-family: monospace; font-size: 12px; white-space: pre;"></textarea>
+  </div>
+</div>
+
 <script>
 $(document).ready(function () {
+  // Zoraxy's reverse proxy rejects write requests through /plugin.ui/* with
+  // a 403 unless this header is attached -- Zoraxy's own utils.js ($.cjax)
+  // calls it X-CSRF-Token (NOT X-Zoraxy-Csrf, despite the meta tag's own
+  // name being "zoraxy.csrf.Token" -- that name is just where the token
+  // value lives, not the header name it's verified under). Set globally so
+  // every $.ajax call (GET and POST alike) carries it; GET doesn't need it
+  // but sending it there too is harmless.
+  $.ajaxSetup({ headers: { 'X-CSRF-Token': $('meta[name="zoraxy.csrf.Token"]').attr('content') } });
+
   $('.ui.accordion').accordion();
   $('.ui.checkbox').checkbox();
 
   let lastScanResult = null;
 
   // All timestamps from the backend are UTC; render them in Europe/Oslo
-  // regardless of the viewing device's own timezone.
+  // regardless of the viewing device's own timezone, as dd.mm.YYYY HH:MM:SS
+  // (24h) rather than whatever locale-dependent format the browser defaults
+  // to -- fixed formatting, not just a fixed timezone.
   function formatOsloTime(iso) {
     if (!iso) return '';
     try {
-      return new Date(iso).toLocaleString(undefined, { timeZone: 'Europe/Oslo' });
+      const parts = {};
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Oslo', day: '2-digit', month: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, hourCycle: 'h23'
+      }).formatToParts(new Date(iso)).forEach(p => { parts[p.type] = p.value; });
+      return parts.day + '.' + parts.month + '.' + parts.year + ' ' +
+        parts.hour + ':' + parts.minute + ':' + parts.second;
     } catch (e) {
       return iso;
     }
@@ -378,8 +516,12 @@ $(document).ready(function () {
   }
 
   function refreshLiveActivity() {
-    $.ajax({ url: './api/history', type: 'GET', success: function (h) {
-      lastLiveActivity = (h || []).filter(e => e.action && (e.action.indexOf('live-') === 0 || e.action.indexOf('blocklist-') === 0)).slice().reverse();
+    // Filtered and capped server-side now (db.go query), not by pulling the
+    // whole history table and filtering it here -- same "recent, not
+    // all-time" scope the History section below already uses for its own
+    // feed, with the full audit trail still reachable via "View / copy full log".
+    $.ajax({ url: './api/history?prefix=live-,blocklist-,rate-,external-&limit=500', type: 'GET', success: function (h) {
+      lastLiveActivity = (h || []).slice().reverse();
       renderLiveRows(lastLiveActivity.slice(0, 20), $('#liveActivityList'));
     }});
   }
@@ -400,30 +542,71 @@ $(document).ready(function () {
     return '<span class="lg-badge lg-green">Off</span>';
   }
 
+  let statsRange = 'all';
+
+  const BLOCK_ACTION_LABELS = {
+    blocklist_block: 'Public Blocklist',
+    live_block: 'Live Protection',
+    rate_limit_block: 'Rate Limit',
+    external_block: 'External Reports'
+  };
+
+  // Counts come from the server (handleStats in handlers.go, backed by a
+  // SQL aggregate in db.go) rather than by fetching the whole history table
+  // and counting it here -- that table is no longer capped at 2000 rows now
+  // that it lives in SQLite, so pulling all of it just to tally four numbers
+  // would only get more wasteful as history accumulates.
+  function renderStatsSummary() {
+    $.ajax({ url: './api/stats?range=' + statsRange, type: 'GET', success: function (s) {
+      s = s || {};
+      let html = '<div class="lg-stat-tile"><span class="lg-stat-label">Total Blocked Attempts</span>' +
+        '<span class="lg-stat-value">' + (s.total || 0) + '</span></div>';
+      Object.keys(BLOCK_ACTION_LABELS).forEach(function (key) {
+        html += '<div class="lg-stat-tile"><span class="lg-stat-label">' + BLOCK_ACTION_LABELS[key] + '</span>' +
+          '<span class="lg-stat-value">' + (s[key] || 0) + '</span></div>';
+      });
+      $('#statsSummary').html(html);
+    }});
+  }
+
+  $('#statsRangeButtons').on('click', 'button', function () {
+    statsRange = $(this).data('range');
+    $('#statsRangeButtons button').removeClass('lg-range-active');
+    $(this).addClass('lg-range-active');
+    renderStatsSummary();
+  });
+
   function renderStats() {
+    renderStatsSummary();
     $.ajax({ url: './api/blacklist-count', type: 'GET', success: function (d) {
       $.ajax({ url: './api/blocklist-status', type: 'GET', success: function (bl) {
-        $.ajax({ url: './api/history', type: 'GET', success: function (h) {
-          const edgeBlocks = (h || []).filter(e => (e.action === 'live-block' || e.action === 'blocklist-block') && e.succeeded).length;
-          const lastEntry = (h || []).length ? h[h.length - 1] : null;
-          const lastUpdated = lastEntry ? formatOsloTime(lastEntry.time) : 'Never';
-          const abCount = (bl && bl.abuseipdb && bl.abuseipdb.count) || 0;
-          const fhCount = (bl && bl.firehol && bl.firehol.subnets) || 0;
-          const blCacheText = abCount + ' IPs, ' + fhCount + ' subnets';
-          $('#topStats').html(
-            '<div class="lg-stat-tile"><span class="lg-stat-label">Live Protection</span>' +
-              '<span class="lg-stat-value">' + liveModeBadge(currentSettings.live_mode || 'off') + '</span></div>' +
-            '<div class="lg-stat-tile"><span class="lg-stat-label">Public Blocklist</span>' +
-              '<span class="lg-stat-value">' + liveModeBadge(currentSettings.blocklist_mode || 'off') + '</span></div>' +
-            '<div class="lg-stat-tile"><span class="lg-stat-label">Blacklisted IPs</span>' +
-              '<span class="lg-stat-value">' + d.blacklisted_ips + '</span></div>' +
-            '<div class="lg-stat-tile"><span class="lg-stat-label">Blocklist cache</span>' +
-              '<span class="lg-stat-value" style="font-size:16px;">' + blCacheText + '</span></div>' +
-            '<div class="lg-stat-tile"><span class="lg-stat-label">Blocked at the edge</span>' +
-              '<span class="lg-stat-value">' + edgeBlocks + '</span></div>' +
-            '<div class="lg-stat-tile"><span class="lg-stat-label">Last activity</span>' +
-              '<span class="lg-stat-value" style="font-size:16px;">' + lastUpdated + '</span></div>'
-          );
+        $.ajax({ url: './api/stats?range=all', type: 'GET', success: function (allStats) {
+          $.ajax({ url: './api/history?limit=1', type: 'GET', success: function (h) {
+            const edgeBlocks = (allStats && allStats.total) || 0;
+            const lastEntry = (h || []).length ? h[h.length - 1] : null;
+            const lastUpdated = lastEntry ? formatOsloTime(lastEntry.time) : 'Never';
+            const abCount = (bl && bl.abuseipdb && bl.abuseipdb.count) || 0;
+            const fhCount = (bl && bl.firehol && bl.firehol.subnets) || 0;
+            const blCacheText = abCount + ' IPs, ' + fhCount + ' subnets';
+            $('#topStats').html(
+              '<div class="lg-stat-tile"><span class="lg-stat-label">Live Protection</span>' +
+                '<span class="lg-stat-value">' + liveModeBadge(currentSettings.live_mode || 'off') + '</span></div>' +
+              '<div class="lg-stat-tile"><span class="lg-stat-label">Public Blocklist</span>' +
+                '<span class="lg-stat-value">' + liveModeBadge(currentSettings.blocklist_mode || 'off') + '</span></div>' +
+              '<div class="lg-stat-tile"><span class="lg-stat-label">Rate Limit</span>' +
+                '<span class="lg-stat-value">' + liveModeBadge(currentSettings.rate_limit_mode || 'off') + '</span></div>' +
+              '<div class="lg-stat-tile"><span class="lg-stat-label">External Reports</span>' +
+                '<span class="lg-stat-value">' + liveModeBadge(currentSettings.external_mode || 'off') + '</span></div>' +
+              '<div class="lg-stat-tile"><span class="lg-stat-label">Blacklisted IPs</span>' +
+                '<span class="lg-stat-value">' + d.blacklisted_ips + '</span></div>' +
+              '<div class="lg-stat-tile"><span class="lg-stat-label">Blocklist cache</span>' +
+                '<span class="lg-stat-value" style="font-size:12px; line-height:1.3;">' + blCacheText + '</span></div>' +
+              '<div class="lg-stat-tile"><span class="lg-stat-label">Blocked at the edge</span>' +
+                '<span class="lg-stat-value">' + edgeBlocks + '</span></div>' +
+              '<div class="lg-stat-tile"><span class="lg-stat-label">Last activity</span>' +
+                '<span class="lg-stat-value" style="font-size:12px; line-height:1.3;">' + lastUpdated + '</span></div>'
+            );
+          }});
         }});
       }});
     }});
@@ -448,8 +631,72 @@ $(document).ready(function () {
       $('#abuseipdbKey').val(s.abuseipdb_key || '');
       $('#blocklistRefreshMinutes').val(s.blocklist_refresh_minutes || 720);
       $('#fireholRefreshMinutes').val(s.firehol_refresh_minutes || 60);
+      $('#rateLimitPerMinute').val(s.rate_limit_per_minute || 120);
+      $('#externalToken').val(s.external_token || '');
+      $('#historyRetentionDays').val(s.history_retention_days || 180);
+      $('#historyKeepForever').prop('checked', !!s.history_keep_forever);
     }});
   }
+
+  function loadRateLimitMode() {
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      $('input[name=rateLimitMode][value=' + (s.rate_limit_mode || 'monitor') + ']').prop('checked', true);
+    }});
+  }
+
+  $('#saveRateLimitModeBtn').on('click', function () {
+    const mode = $('input[name=rateLimitMode]:checked').val();
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      s.rate_limit_mode = mode;
+      $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
+        success: function () { currentSettings.rate_limit_mode = mode; renderStats(); $('#rateLimitModeSavedMsg').show().delay(1500).fadeOut(); },
+        error: function (xhr) { alert('Failed to save rate limit mode: ' + xhr.responseText); }
+      });
+    }});
+  });
+
+  $('#saveRateLimitSettingsBtn').on('click', function () {
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      s.rate_limit_per_minute = parseInt($('#rateLimitPerMinute').val(), 10) || 120;
+      $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
+        success: function () {
+          currentSettings.rate_limit_per_minute = s.rate_limit_per_minute;
+          $('#rateLimitSettingsSavedMsg').show().delay(1500).fadeOut();
+        },
+        error: function (xhr) { alert('Failed to save rate limit settings: ' + xhr.responseText); }
+      });
+    }});
+  });
+
+  function loadExternalMode() {
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      $('input[name=externalMode][value=' + (s.external_mode || 'monitor') + ']').prop('checked', true);
+    }});
+  }
+
+  $('#saveExternalModeBtn').on('click', function () {
+    const mode = $('input[name=externalMode]:checked').val();
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      s.external_mode = mode;
+      $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
+        success: function () { currentSettings.external_mode = mode; renderStats(); $('#externalModeSavedMsg').show().delay(1500).fadeOut(); },
+        error: function (xhr) { alert('Failed to save external reports mode: ' + xhr.responseText); }
+      });
+    }});
+  });
+
+  $('#saveExternalTokenBtn').on('click', function () {
+    $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
+      s.external_token = $('#externalToken').val().trim();
+      $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
+        success: function () {
+          currentSettings.external_token = s.external_token;
+          $('#externalTokenSavedMsg').show().delay(1500).fadeOut();
+        },
+        error: function (xhr) { alert('Failed to save token: ' + xhr.responseText); }
+      });
+    }});
+  });
 
   function loadBlocklistMode() {
     $.ajax({ url: './api/settings', type: 'GET', success: function (s) {
@@ -524,7 +771,9 @@ $(document).ready(function () {
       score_threshold: parseInt($('#scoreThreshold').val(), 10) || 30,
       custom_bad_paths: $('#customBadPaths').val().split('\n').map(s => s.trim()).filter(Boolean),
       exclude_ips: $('#excludeIPs').val().split('\n').map(s => s.trim()).filter(Boolean),
-      debug: $('#debugMode').is(':checked')
+      debug: $('#debugMode').is(':checked'),
+      history_retention_days: parseInt($('#historyRetentionDays').val(), 10) || 180,
+      history_keep_forever: $('#historyKeepForever').is(':checked')
     });
     $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
       success: function () {
@@ -653,7 +902,7 @@ $(document).ready(function () {
   $('#blockRestartBtn').on('click', function () { doBlock(true); });
 
   function refreshHistory() {
-    $.ajax({ url: './api/history', type: 'GET', success: function (h) {
+    $.ajax({ url: './api/history?limit=100', type: 'GET', success: function (h) {
       if (!h || h.length === 0) { $('#historyList').html('<p class="lg-muted">No actions yet.</p>'); return; }
       let html = '';
       h.slice().reverse().forEach(function (e) {
@@ -667,10 +916,33 @@ $(document).ready(function () {
   }
   $('#refreshHistoryBtn').on('click', refreshHistory);
 
+  $('#viewFullLogBtn').on('click', function () {
+    $('#fullLogText').val('Loading...');
+    $('#fullLogModalOverlay').addClass('lg-open');
+    $.ajax({ url: './api/history/download', type: 'GET', success: function (text) {
+      $('#fullLogText').val(text);
+      $('#fullLogText').trigger('select');
+    }, error: function () {
+      $('#fullLogText').val('Failed to load log.');
+    }});
+  });
+  $('#copyFullLogBtn').on('click', function () {
+    const el = document.getElementById('fullLogText');
+    el.focus();
+    el.select();
+    try { document.execCommand('copy'); } catch (e) { /* ignore; text stays selected for manual copy */ }
+  });
+  $('#closeFullLogModalBtn').on('click', function () { $('#fullLogModalOverlay').removeClass('lg-open'); });
+  $('#fullLogModalOverlay').on('click', function (ev) {
+    if (ev.target === this) $(this).removeClass('lg-open');
+  });
+
   loadStats();
   loadSettings();
   loadLiveMode();
   loadBlocklistMode();
+  loadRateLimitMode();
+  loadExternalMode();
   refreshLogs();
   refreshHistory();
   refreshLiveActivity();

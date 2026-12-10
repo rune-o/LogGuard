@@ -40,7 +40,13 @@ type Settings struct {
 	AbuseIPDBKey            string   `json:"abuseipdb_key"`
 	BlocklistRefreshMinutes int      `json:"blocklist_refresh_minutes"` // AbuseIPDB-specific (name kept for backward compat)
 	FireholRefreshMinutes   int      `json:"firehol_refresh_minutes"`
-	Debug                   bool     `json:"debug"` // print every sniff decision to stdout (docker logs)
+	RateLimitMode           string   `json:"rate_limit_mode"`        // "off" | "monitor" | "enforce" -- per (IP, host) request-flood detector
+	RateLimitPerMinute      int      `json:"rate_limit_per_minute"`  // requests/minute from one IP to one host before it's flagged
+	ExternalMode            string   `json:"external_mode"`          // "off" | "monitor" | "enforce" -- IPs reported by POST /api/report
+	ExternalToken           string   `json:"external_token"`         // shared secret required on POST /api/report; empty means the endpoint refuses everything
+	Debug                   bool     `json:"debug"`                  // print every sniff decision to stdout (docker logs)
+	HistoryRetentionDays    int      `json:"history_retention_days"` // how many days of history to keep when HistoryKeepForever is false
+	HistoryKeepForever      bool     `json:"history_keep_forever"`   // if true, history is never pruned regardless of HistoryRetentionDays
 }
 
 func defaultSettings() Settings {
@@ -56,6 +62,10 @@ func defaultSettings() Settings {
 		BlocklistMode:           liveModeMonitor,
 		BlocklistRefreshMinutes: 720, // 12h: 2 calls/day, well under AbuseIPDB's 5/day cap on this endpoint
 		FireholRefreshMinutes:   60,  // 1h: no rate limit on this source, conditional GET keeps it cheap
+		RateLimitMode:           liveModeMonitor,
+		RateLimitPerMinute:      120,
+		ExternalMode:            liveModeMonitor,
+		HistoryRetentionDays:    180,
 	}
 }
 

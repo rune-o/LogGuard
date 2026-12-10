@@ -2,5 +2,7 @@
 /Log Guard.exe
 logguard-settings.json
 logguard-history.json
+logguard-history.db
+logguard-history.db-*
 *.bak-*
 .DS_Store

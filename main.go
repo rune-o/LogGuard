@@ -28,7 +28,7 @@ func main() {
 		URL:           "",
 		Type:          plugin.PluginType_Router,
 		VersionMajor:  2,
-		VersionMinor:  0,
+		VersionMinor:  1,
 		VersionPatch:  0,
 
 		DynamicCaptureSniff:   DYNAMIC_SNIFF,
@@ -59,8 +59,13 @@ func main() {
 	}
 	runtimeCfg = cfg
 
+	if err := openHistoryDB(); err != nil {
+		panic(err)
+	}
+
 	embedWebRouter := plugin.NewPluginEmbedUIRouter(PLUGIN_ID, &content, WEB_ROOT, UI_PATH)
 	embedWebRouter.RegisterTerminateHandler(func() {
+		closeHistoryDB()
 		fmt.Println("Log Guard plugin exiting")
 	}, nil)
 
@@ -76,15 +81,30 @@ func main() {
 	embedWebRouter.HandleFunc("/api/block", handleBlock, nil)
 	embedWebRouter.HandleFunc("/api/restart", handleRestart, nil)
 	embedWebRouter.HandleFunc("/api/history", handleHistory, nil)
+	embedWebRouter.HandleFunc("/api/history/download", handleHistoryDownload, nil)
+	embedWebRouter.HandleFunc("/api/stats", handleStats, nil)
 	embedWebRouter.HandleFunc("/api/blacklist-count", handleBlacklistCount, nil)
 	embedWebRouter.HandleFunc("/api/blacklist-search", handleBlacklistSearch, nil)
 	embedWebRouter.HandleFunc("/api/unblock", handleUnblock, nil)
 	embedWebRouter.HandleFunc("/api/blocklist-status", handleBlocklistStatus, nil)
+	embedWebRouter.HandleFunc("/api/report", handleReport, nil)
 
 	registerCaptureHandlers()
 	startBlocklistRefresher()
+	startRateCleanup()
+	startHistoryPruner()
 
-	http.Handle(UI_PATH, embedWebRouter.Handler())
+	// Browsers cache the plugin's iframe page aggressively since it's served
+	// at a stable URL across restarts; without this, a page a user had open
+	// from before a Log Guard update can keep stale JS indefinitely (e.g. UI
+	// markup for a new settings card loading before its save handler was
+	// wired up), with no visible error -- buttons that look present just do
+	// nothing.
+	noCacheUI := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		embedWebRouter.Handler().ServeHTTP(w, r)
+	}
+	http.HandleFunc(UI_PATH, noCacheUI)
 	addr := "127.0.0.1:" + strconv.Itoa(runtimeCfg.Port)
 	fmt.Println("Log Guard started at http://" + addr)
 	if err := http.ListenAndServe(addr, nil); err != nil {

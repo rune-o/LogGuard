@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -53,6 +54,19 @@ func handlePostSettings(w http.ResponseWriter, r *http.Request) {
 	} else if s.FireholRefreshMinutes < 10 {
 		// Floors to 10m server-side too, matching fireholMinInterval.
 		s.FireholRefreshMinutes = 10
+	}
+	if s.RateLimitMode != liveModeOff && s.RateLimitMode != liveModeMonitor && s.RateLimitMode != liveModeEnforce {
+		s.RateLimitMode = liveModeMonitor
+	}
+	if s.RateLimitPerMinute <= 0 {
+		s.RateLimitPerMinute = defaultSettings().RateLimitPerMinute
+	} else if s.RateLimitPerMinute < 10 {
+		// A floor low enough to still be useful, high enough that no normal
+		// browsing/app-sync pattern from one client to one host should hit it.
+		s.RateLimitPerMinute = 10
+	}
+	if s.ExternalMode != liveModeOff && s.ExternalMode != liveModeMonitor && s.ExternalMode != liveModeEnforce {
+		s.ExternalMode = liveModeMonitor
 	}
 	if err := saveSettings(s); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -280,8 +294,87 @@ func handleUnblock(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, results)
 }
 
+// handleHistory serves history rows, most recent `limit` of them (0/absent =
+// all of them, oldest first either way). An optional `prefix` query param
+// (comma-separated, e.g. "live-,blocklist-,rate-,external-") restricts to
+// actions starting with one of those strings, so a caller that only wants
+// the live-activity feed doesn't have to pull the entire table across the
+// wire to filter it client-side.
 func handleHistory(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, loadHistory())
+	limit := 0
+	if limStr := r.URL.Query().Get("limit"); limStr != "" {
+		if lim, err := strconv.Atoi(limStr); err == nil && lim > 0 {
+			limit = lim
+		}
+	}
+	var prefixes []string
+	if p := r.URL.Query().Get("prefix"); p != "" {
+		for _, part := range strings.Split(p, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				prefixes = append(prefixes, part)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, loadHistoryFiltered(limit, prefixes))
+}
+
+// handleStats answers the dashboard's Statistics panel: a total and a
+// per-engine breakdown of successful edge blocks, optionally restricted to
+// the last 24h/7d/14d via ?range=. Computed as a SQL aggregate (db.go) so
+// this doesn't require shipping the whole history table to the browser just
+// to count it there.
+func handleStats(w http.ResponseWriter, r *http.Request) {
+	var start time.Time
+	switch r.URL.Query().Get("range") {
+	case "24h":
+		start = time.Now().Add(-24 * time.Hour)
+	case "7d":
+		start = time.Now().Add(-7 * 24 * time.Hour)
+	case "14d":
+		start = time.Now().Add(-14 * 24 * time.Hour)
+	}
+	total, byAction := historyStats(start)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"total":            total,
+		"live_block":       byAction["live-block"],
+		"blocklist_block":  byAction["blocklist-block"],
+		"rate_limit_block": byAction["rate-block"],
+		"external_block":   byAction["external-block"],
+	})
+}
+
+// handleHistoryDownload serves the complete on-disk history as a plain-text
+// log, one line per entry, readable directly in a tool like macOS Console
+// rather than as a JSON blob. Zoraxy loads every plugin's UI in an iframe
+// sandboxed as
+// `allow-scripts allow-same-origin` only -- no allow-downloads, no
+// allow-popups -- so this is still fetched via AJAX and shown in-page rather
+// than relied on to trigger a browser download by itself; the
+// Content-Disposition header below only takes effect if this URL is opened
+// directly (outside that sandboxed iframe), e.g. in its own browser tab.
+func handleHistoryDownload(w http.ResponseWriter, r *http.Request) {
+	h := loadHistory()
+	var sb strings.Builder
+	for _, e := range h {
+		status := "ok"
+		if !e.Succeeded {
+			status = "failed"
+			if e.Error != "" {
+				status = "failed: " + e.Error
+			}
+		}
+		fmt.Fprintf(&sb, "%s [%s] ip=%s status=%s",
+			e.Time.UTC().Format("2006-01-02T15:04:05Z"), e.Action, strings.Join(e.IPs, ","), status)
+		if e.Note != "" {
+			fmt.Fprintf(&sb, " note=%q", e.Note)
+		}
+		sb.WriteString("\n")
+	}
+	filename := "logguard-" + time.Now().UTC().Format("2006-01-02") + ".log"
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(sb.String()))
 }
 
 // handleBlocklistStatus reports the Public Blocklist engine's current state
@@ -370,4 +463,79 @@ func handleBlacklistCount(w http.ResponseWriter, r *http.Request) {
 		"blacklisted_ips": len(rule.BlackListIP),
 		"whitelisted_ips": len(rule.WhiteListIP),
 	})
+}
+
+type reportRequest struct {
+	IP     string `json:"ip"`
+	Reason string `json:"reason"`
+	Source string `json:"source"`
+}
+
+// handleReport accepts externally-detected bad-actor IPs -- e.g. from a
+// script elsewhere on the network that greps other hosts' own application
+// logs for brute-force auth failures, traffic Zoraxy's own access log never
+// sees since it never leaves the reverse-proxy layer. Requires a shared
+// secret (external_token in settings) in the X-LogGuard-Token header, since
+// without one anyone who can reach this port could poison the blacklist.
+// Gated by its own off/monitor/enforce switch (external_mode), independent
+// of every other engine here, following the same monitor-before-enforce
+// discipline used for all of them.
+func handleReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s := loadSettings()
+	if s.ExternalMode != liveModeMonitor && s.ExternalMode != liveModeEnforce {
+		writeErr(w, http.StatusForbidden, errExternalDisabled)
+		return
+	}
+	if s.ExternalToken == "" || r.Header.Get("X-LogGuard-Token") != s.ExternalToken {
+		writeErr(w, http.StatusUnauthorized, errBadToken)
+		return
+	}
+
+	var req reportRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	ip := strings.TrimSpace(req.IP)
+	if ip == "" {
+		writeErr(w, http.StatusBadRequest, errNoIP)
+		return
+	}
+	if isLANOrReserved(ip) || matchesIPStrings(ip, s.ExcludeIPs) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "skipped (LAN/excluded)"})
+		return
+	}
+
+	reason := req.Reason
+	if reason == "" {
+		reason = "externally reported"
+	}
+	source := req.Source
+	if source == "" {
+		source = "external"
+	}
+	note := reason + " (source: " + source + ")"
+
+	if s.ExternalMode == liveModeMonitor {
+		appendHistory(HistoryEntry{Time: time.Now(), Action: "external-detect", IPs: []string{ip}, Note: note, Succeeded: true})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "logged (monitor mode)"})
+		return
+	}
+
+	comment := "LogGuard external-block: " + note + " @ " + time.Now().UTC().Format(time.RFC3339)
+	err := liveBlacklistAddIP(ip, comment)
+	errStr := ""
+	if err != nil {
+		errStr = err.Error()
+	}
+	appendHistory(HistoryEntry{Time: time.Now(), Action: "external-block", IPs: []string{ip}, Note: note, Succeeded: err == nil, Error: errStr})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "blocked"})
 }

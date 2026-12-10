@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ type pendingMatch struct {
 	ClientIP        string
 	RuleReason      string // non-empty if the curated rule engine triggered this block
 	BlocklistReason string // non-empty if the public-blocklist engine triggered this block
+	RateReason      string // non-empty if the request-rate flood detector triggered this block
 	At              time.Time
 }
 
@@ -95,7 +97,8 @@ func sniffHandler(dsfr *plugin.DynamicSniffForwardRequest) plugin.SniffResult {
 
 	ruleOn := settings.LiveMode == liveModeMonitor || settings.LiveMode == liveModeEnforce
 	blocklistOn := settings.BlocklistMode == liveModeMonitor || settings.BlocklistMode == liveModeEnforce
-	if !ruleOn && !blocklistOn {
+	rateOn := settings.RateLimitMode == liveModeMonitor || settings.RateLimitMode == liveModeEnforce
+	if !ruleOn && !blocklistOn && !rateOn {
 		return plugin.SniffResultSkip
 	}
 
@@ -113,9 +116,9 @@ func sniffHandler(dsfr *plugin.DynamicSniffForwardRequest) plugin.SniffResult {
 		ua = uas[0]
 	}
 
-	// The two engines are fully independent: each has its own mode and can
-	// monitor-log or enforce-block without the other being involved at all.
-	var ruleBlockReason, blocklistBlockReason string
+	// The three engines are fully independent: each has its own mode and can
+	// monitor-log or enforce-block without the others being involved at all.
+	var ruleBlockReason, blocklistBlockReason, rateBlockReason string
 
 	if ruleOn {
 		if matched, reason := evaluateLiveRequest(path, query, ua, settings.CustomBadPaths); matched {
@@ -143,14 +146,29 @@ func sniffHandler(dsfr *plugin.DynamicSniffForwardRequest) plugin.SniffResult {
 		}
 	}
 
-	if ruleBlockReason == "" && blocklistBlockReason == "" {
+	if rateOn {
+		key := clientIP + "|" + dsfr.Hostname
+		if checkRate(key, settings.RateLimitPerMinute) {
+			reason := "request flood (>" + strconv.Itoa(settings.RateLimitPerMinute) + " req/min to " + dsfr.Hostname + ")"
+			if settings.RateLimitMode == liveModeEnforce {
+				rateBlockReason = reason
+			} else {
+				appendHistory(HistoryEntry{
+					Time: time.Now(), Action: "rate-detect", IPs: []string{clientIP}, Note: reason, Succeeded: true,
+				})
+			}
+		}
+	}
+
+	if ruleBlockReason == "" && blocklistBlockReason == "" && rateBlockReason == "" {
 		return plugin.SniffResultSkip
 	}
 
-	// enforce mode (either engine, or both): capture this request so the
-	// ingress handler can block it before it ever reaches the real origin.
+	// enforce mode (any engine, or several at once): capture this request so
+	// the ingress handler can block it before it ever reaches the real origin.
 	rememberPending(dsfr.GetRequestUUID(), pendingMatch{
-		ClientIP: clientIP, RuleReason: ruleBlockReason, BlocklistReason: blocklistBlockReason, At: time.Now(),
+		ClientIP: clientIP, RuleReason: ruleBlockReason, BlocklistReason: blocklistBlockReason,
+		RateReason: rateBlockReason, At: time.Now(),
 	})
 	return plugin.SniffResultAccept
 }
@@ -170,13 +188,16 @@ func captureIngressHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go func(ip, ruleReason, blocklistReason string) {
+	go func(ip, ruleReason, blocklistReason, rateReason string) {
 		var reasons []string
 		if ruleReason != "" {
 			reasons = append(reasons, ruleReason)
 		}
 		if blocklistReason != "" {
 			reasons = append(reasons, blocklistReason)
+		}
+		if rateReason != "" {
+			reasons = append(reasons, rateReason)
 		}
 		comment := "LogGuard live-block: " + strings.Join(reasons, "; ") + " @ " + time.Now().UTC().Format(time.RFC3339)
 		err := liveBlacklistAddIP(ip, comment)
@@ -190,7 +211,10 @@ func captureIngressHandler(w http.ResponseWriter, r *http.Request) {
 		if blocklistReason != "" {
 			appendHistory(HistoryEntry{Time: time.Now(), Action: "blocklist-block", IPs: []string{ip}, Note: blocklistReason, Succeeded: err == nil, Error: errStr})
 		}
-	}(match.ClientIP, match.RuleReason, match.BlocklistReason)
+		if rateReason != "" {
+			appendHistory(HistoryEntry{Time: time.Now(), Action: "rate-block", IPs: []string{ip}, Note: rateReason, Succeeded: err == nil, Error: errStr})
+		}
+	}(match.ClientIP, match.RuleReason, match.BlocklistReason, match.RateReason)
 }
 
 func registerCaptureHandlers() {

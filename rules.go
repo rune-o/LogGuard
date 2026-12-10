@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // builtinBadPaths are well-known exploit-probe paths/prefixes seen from scanners
 // and worms. Matching is done against the request path only (query stripped),
@@ -30,6 +33,23 @@ var builtinBadPaths = []string{
 	"/remote/login",
 	"/druid/indexer/v1/sampler",
 	"/console/", "/console",
+	// Added 2026-12-06 after comparing against an external IP-blocklist script's
+	// coverage (see zoraxy-plugin-dev-gotchas memory): all root-anchored, same
+	// precision-over-recall rule as above. Deliberately NOT adding a generic
+	// "/.git/" prefix the way that script does -- Gitea/Forgejo's own git-over-
+	// HTTP smart protocol legitimately uses URLs like "/owner/repo.git/info/refs",
+	// which contain the literal substring ".git/" but don't start with it, so a
+	// root-anchored prefix here is actually safe and that script's broader
+	// substring match would have been a real false-positive risk on this setup.
+	"/_ignition",
+	"/manager/html", "/manager/text/list", "/manager/status",
+	"/wp-json/wp/v2/users",
+	"/shell.php", "/c99.php", "/wso.php",
+	"/.docker/",
+	"/debug/default/view",
+	"/.svn/",
+	"/solr/admin/",
+	"/cgi-bin/",
 }
 
 // repoBrowsingHints: if a probe-looking path contains any of these, it's very
@@ -44,18 +64,23 @@ var injectionSubstrings = []string{
 	"union select", "union+select", "union%20select",
 	"or 1=1", "' or '1'='1", "\" or \"1\"=\"1",
 	"<script", "javascript:", "onerror=",
-	"../../../", "..%2f..%2f", "%2e%2e%2f%2e%2e%2f",
+	"../../../", "../../", "..%2f..%2f", "%2e%2e%2f%2e%2e%2f",
 	"/etc/passwd", "cmd.exe", "/bin/sh", "bash -i",
 	"base64_decode(", "eval(", "system(", "exec(", "passthru(",
 	"wget http", "curl http", "; nc ", "powershell -enc",
 	"think\\app", "invokefunction",
 }
 
+// unionSelectRegex catches whitespace/SQL-comment-obfuscated UNION SELECT
+// evasions (e.g. "union/**/select", "union  all select") that the plain
+// substring list above deliberately doesn't try to enumerate.
+var unionSelectRegex = regexp.MustCompile(`(?i)union(\s|/\*.*?\*/|%20|\+){1,20}(all(\s|/\*.*?\*/|%20|\+){1,20})?select`)
+
 // suspiciousUAStrings: known scanning/exploitation tool user agents (high-weight).
 var suspiciousUAStrings = []string{
 	"sqlmap", "nikto", "nmap", "masscan", "nessus", "acunetix", "nuclei",
 	"zgrab", "gobuster", "dirbuster", "wpscan", "metasploit", "hydra",
-	"netsparker", "openvas", "whatweb", "shodan",
+	"netsparker", "openvas", "whatweb", "shodan", "dirsearch", "feroxbuster",
 }
 
 // weakUAStrings: generic scripting libraries, common but not alone decisive.
@@ -123,7 +148,7 @@ func matchInjection(pathAndQuery string) bool {
 			return true
 		}
 	}
-	return false
+	return unionSelectRegex.MatchString(lp)
 }
 
 func matchSuspiciousUA(ua string) bool {

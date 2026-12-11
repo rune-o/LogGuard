@@ -572,7 +572,7 @@ $(document).ready(function () {
   function renderStatsSummary() {
     $.ajax({ url: './api/stats?range=' + statsRange, type: 'GET', success: function (s) {
       s = s || {};
-      let html = '<div class="lg-stat-tile"><span class="lg-stat-label">Total Blocked Attempts</span>' +
+      let html = '<div class="lg-stat-tile"><span class="lg-stat-label">Total Blocked</span>' +
         '<span class="lg-stat-value">' + (s.total || 0) + '</span></div>';
       Object.keys(BLOCK_ACTION_LABELS).forEach(function (key) {
         html += '<div class="lg-stat-tile"><span class="lg-stat-label">' + BLOCK_ACTION_LABELS[key] + '</span>' +

@@ -175,6 +175,17 @@ Everything Log Guard persists lives next to its binary:
   `X-CSRF-Token` (read from the `<meta name="zoraxy.csrf.Token">` tag Zoraxy
   injects) or Zoraxy's proxy 403s it.
 
+## Releasing
+
+1. Bump `VersionMajor`/`VersionMinor`/`VersionPatch` in `main.go`'s `IntroSpect`.
+2. Regenerate `.introspect`: build the binary and run it with `-introspect`,
+   then overwrite the `.introspect` file at the repo root with its output.
+3. Commit both changes, then tag: `git tag vX.Y.Z && git push --tags`.
+4. The `Release` GitHub Actions workflow builds `linux/amd64` and
+   `linux/arm64` binaries (named `logguard_<os>_<arch>`, matching the
+   Zoraxy plugin-store indexer's default convention for a dotted plugin ID)
+   and publishes them to a GitHub Release automatically.
+
 ## Status
 
 Actively used in production. See the project's running log for detailed
@@ -182,4 +193,4 @@ history and decisions behind the current design.
 
 ## License
 
-No license file yet — currently a private/personal project.
+MIT — see [LICENSE](LICENSE).

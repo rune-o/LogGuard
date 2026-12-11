@@ -11,7 +11,7 @@ import (
 )
 
 // logLineRe matches Zoraxy's request-log line shape, e.g.:
-// [2026-12-02 22:16:24.106807] [router:host-http] [origin:gitlab.no] [client: 1.2.3.4] [useragent: Mozilla/5.0 ...] GET /path?q=1 200
+// [2026-12-02 22:16:24.106807] [router:host-http] [origin:example.com] [client: 1.2.3.4] [useragent: Mozilla/5.0 ...] GET /path?q=1 200
 // Lines that are not request logs (e.g. "[internal] [system:info] ...") simply won't match.
 var logLineRe = regexp.MustCompile(`^\[([^\]]+)\] \[router:([^\]]+)\] \[origin:([^\]]*)\] \[client: ([^\]]+)\] \[useragent: (.*)\] (GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH|CONNECT|TRACE) (\S+) (\d{3})\s*$`)
 

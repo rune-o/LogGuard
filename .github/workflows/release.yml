@@ -1,0 +1,58 @@
+name: Release
+
+# Builds and publishes release binaries whenever a version tag (v*) is pushed.
+# Asset names follow the Zoraxy plugin-store indexer's default convention
+# (tools/dirupdate2 in aroz-online/zoraxy-official-plugins): for a dotted
+# plugin ID it takes the last segment, so pm.rune.zoraxy.logguard becomes
+# logguard_<os>_<arch>. modernc.org/sqlite is pure Go, so CGO_ENABLED=0
+# cross-compiles cleanly for every target here.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: go build -o "logguard_${{ matrix.goos }}_${{ matrix.goarch }}" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logguard_${{ matrix.goos }}_${{ matrix.goarch }}
+          path: logguard_${{ matrix.goos }}_${{ matrix.goarch }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

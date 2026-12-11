@@ -1,0 +1,36 @@
+{
+ "id": "pm.rune.zoraxy.logguard",
+ "name": "Log Guard",
+ "author": "Rune",
+ "author_contact": "https://github.com/rune-o",
+ "description": "Scans Zoraxy's access log for suspicious clients and can block them live at the proxy edge, in real time, before requests reach your origin servers.",
+ "url": "https://github.com/rune-o/LogGuard",
+ "type": 0,
+ "version_major": 2,
+ "version_minor": 1,
+ "version_patch": 0,
+ "static_capture_paths": null,
+ "static_capture_ingress": "",
+ "dynamic_capture_sniff": "/d_sniff",
+ "dynamic_capture_ingress": "/d_capture",
+ "ui_path": "/",
+ "subscription_path": "",
+ "subscriptions_events": null,
+ "permitted_api_endpoints": [
+  {
+   "method": "POST",
+   "endpoint": "/plugin/api/blacklist/ip/add",
+   "reason": "Add a detected bad-actor IP to Zoraxy's live blacklist immediately, without requiring a restart"
+  },
+  {
+   "method": "GET",
+   "endpoint": "/plugin/api/blacklist/list",
+   "reason": "Check whether an IP is already blacklisted, and show the current blacklist size in the UI"
+  },
+  {
+   "method": "POST",
+   "endpoint": "/plugin/api/blacklist/ip/remove",
+   "reason": "Let the operator search for and unblock a specific IP from the UI"
+  }
+ ]
+}

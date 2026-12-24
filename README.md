@@ -72,11 +72,22 @@ binary must be named exactly like its containing folder.
 1. Build the binary (see [Building](#building)) and name it `Log Guard`.
 2. Place it at `<zoraxy>/plugin/Log Guard/Log Guard`.
 3. Restart Zoraxy (or reload plugins) so it's picked up.
-4. In Zoraxy's admin UI, open **Plugin Manager** and confirm Log Guard is
-   loaded.
-5. **One-time manual step per host you want protected**: in Zoraxy's admin UI,
-   go to **Proxy Rules → that host → Plugins/Tags** and enable Log Guard.
-   Real-time protection only applies to hosts it's been enabled on this way —
+4. In Zoraxy's admin UI, open **Plugins → Plugin List**, find Log Guard, and
+   click **Start** to enable the plugin itself (this alone does not protect
+   any host yet — see the next step).
+5. **One-time manual step per host you want protected** — Zoraxy attaches
+   plugins to proxy rules by tag, not directly, so this is three small steps
+   across two sidebar sections:
+   1. Under **Reverse Proxy → HTTP Proxy**, open the host you want protected
+      and add a tag to it, e.g. `logguard` (any name works, as long as you
+      reuse it in the next step).
+   2. Under **Plugins → Plugin Map**, pick that tag from the dropdown.
+   3. Find Log Guard under "Unassigned Plugins" and click the green **→**
+      arrow to move it into "Assigned Plugins" for that tag.
+
+   Repeat step 5 (add the same tag to the rule) for every other host you want
+   protected — step 5.2/5.3 only need doing once, since the tag is now mapped
+   to Log Guard. Real-time protection only applies to hosts tagged this way;
    Log Guard can't enable itself there.
 
 ### Building

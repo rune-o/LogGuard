@@ -29,7 +29,7 @@ func main() {
 		Type:          plugin.PluginType_Router,
 		VersionMajor:  2,
 		VersionMinor:  1,
-		VersionPatch:  0,
+		VersionPatch:  1,
 
 		DynamicCaptureSniff:   DYNAMIC_SNIFF,
 		DynamicCaptureIngress: DYNAMIC_INGRESS,

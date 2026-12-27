@@ -290,6 +290,19 @@ textarea.lg-textarea { width: 100%; min-height: 60px; font-size: 0.85em; }
     </div>
   </div>
 
+  <div id="lgDialogOverlay" class="lg-modal-overlay">
+    <div class="lg-modal" style="width: min(440px, 92vw);">
+      <div class="lg-modal-header">
+        <h3 class="ui header" style="margin:0;">Log Guard</h3>
+      </div>
+      <div id="lgDialogMessage" class="lg-modal-body" style="white-space: pre-line; margin-bottom: 18px;"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="ui button basic small" id="lgDialogCancelBtn">Cancel</button>
+        <button class="ui button primary small" id="lgDialogOkBtn">OK</button>
+      </div>
+    </div>
+  </div>
+
   <div class="ui styled accordion" style="margin-bottom: 18px;">
     <div class="title"><i class="dropdown icon"></i>Settings</div>
     <div class="content">
@@ -433,6 +446,35 @@ $(document).ready(function () {
 
   let lastScanResult = null;
 
+  // Zoraxy renders plugin UIs in an iframe sandboxed without allow-modals,
+  // which silently blocks window.alert()/confirm() -- confirm() returns
+  // false with no dialog shown at all, so every "if (!confirm(...)) return;"
+  // guard just bailed out instantly. These replace both with an in-page
+  // modal built on the existing .lg-modal-overlay pattern.
+  function lgAlert(message) {
+    $('#lgDialogCancelBtn').hide();
+    $('#lgDialogOkBtn').off('click').on('click', function () {
+      $('#lgDialogOverlay').removeClass('lg-open');
+    });
+    $('#lgDialogMessage').text(message);
+    $('#lgDialogOverlay').addClass('lg-open');
+  }
+
+  function lgConfirm(message, onConfirm) {
+    $('#lgDialogCancelBtn').show().off('click').on('click', function () {
+      $('#lgDialogOverlay').removeClass('lg-open');
+    });
+    $('#lgDialogOkBtn').off('click').on('click', function () {
+      $('#lgDialogOverlay').removeClass('lg-open');
+      onConfirm();
+    });
+    $('#lgDialogMessage').text(message);
+    $('#lgDialogOverlay').addClass('lg-open');
+  }
+  $('#lgDialogOverlay').on('click', function (ev) {
+    if (ev.target === this) $(this).removeClass('lg-open');
+  });
+
   // All timestamps from the backend are UTC; render them in Europe/Oslo
   // regardless of the viewing device's own timezone, as dd.mm.YYYY HH:MM:SS
   // (24h) rather than whatever locale-dependent format the browser defaults
@@ -458,7 +500,7 @@ $(document).ready(function () {
 
   $('#lookupBtn').on('click', function () {
     const ips = parseIPList($('#lookupIPs').val());
-    if (ips.length === 0) { alert('Enter at least one IP.'); return; }
+    if (ips.length === 0) { lgAlert('Enter at least one IP.'); return; }
     $('#lookupResults').html('<p class="lg-muted">Searching...</p>');
     $.ajax({ url: './api/blacklist-search', type: 'POST', contentType: 'application/json', data: JSON.stringify({ ips: ips }),
       success: function (results) {
@@ -481,19 +523,20 @@ $(document).ready(function () {
 
   $(document).on('click', '.unblockBtn', function () {
     const ip = $(this).data('ip');
-    if (!confirm('Unblock ' + ip + '?')) return;
     const btn = $(this);
-    $.ajax({ url: './api/unblock', type: 'POST', contentType: 'application/json', data: JSON.stringify({ ips: [ip] }),
-      success: function (results) {
-        const r = results[0];
-        if (r && r.succeeded) {
-          btn.closest('.lg-hist-row').html('<b>' + ip + '</b> &mdash; <span style="color:#21ba45;">unblocked</span>');
-          loadStats();
-        } else {
-          alert('Failed to unblock ' + ip + ': ' + (r && r.error ? r.error : 'unknown error'));
-        }
-      },
-      error: function (xhr) { alert('Unblock failed: ' + xhr.responseText); }
+    lgConfirm('Unblock ' + ip + '?', function () {
+      $.ajax({ url: './api/unblock', type: 'POST', contentType: 'application/json', data: JSON.stringify({ ips: [ip] }),
+        success: function (results) {
+          const r = results[0];
+          if (r && r.succeeded) {
+            btn.closest('.lg-hist-row').html('<b>' + ip + '</b> &mdash; <span style="color:#21ba45;">unblocked</span>');
+            loadStats();
+          } else {
+            lgAlert('Failed to unblock ' + ip + ': ' + (r && r.error ? r.error : 'unknown error'));
+          }
+        },
+        error: function (xhr) { lgAlert('Unblock failed: ' + xhr.responseText); }
+      });
     });
   });
 
@@ -509,7 +552,7 @@ $(document).ready(function () {
       s.live_mode = mode;
       $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
         success: function () { currentSettings.live_mode = mode; renderStats(); $('#liveModeSavedMsg').show().delay(1500).fadeOut(); },
-        error: function (xhr) { alert('Failed to save live mode: ' + xhr.responseText); }
+        error: function (xhr) { lgAlert('Failed to save live mode: ' + xhr.responseText); }
       });
     }});
   });
@@ -673,7 +716,7 @@ $(document).ready(function () {
       s.rate_limit_mode = mode;
       $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
         success: function () { currentSettings.rate_limit_mode = mode; renderStats(); $('#rateLimitModeSavedMsg').show().delay(1500).fadeOut(); },
-        error: function (xhr) { alert('Failed to save rate limit mode: ' + xhr.responseText); }
+        error: function (xhr) { lgAlert('Failed to save rate limit mode: ' + xhr.responseText); }
       });
     }});
   });
@@ -686,7 +729,7 @@ $(document).ready(function () {
           currentSettings.rate_limit_per_minute = s.rate_limit_per_minute;
           $('#rateLimitSettingsSavedMsg').show().delay(1500).fadeOut();
         },
-        error: function (xhr) { alert('Failed to save rate limit settings: ' + xhr.responseText); }
+        error: function (xhr) { lgAlert('Failed to save rate limit settings: ' + xhr.responseText); }
       });
     }});
   });
@@ -703,7 +746,7 @@ $(document).ready(function () {
       s.external_mode = mode;
       $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
         success: function () { currentSettings.external_mode = mode; renderStats(); $('#externalModeSavedMsg').show().delay(1500).fadeOut(); },
-        error: function (xhr) { alert('Failed to save external reports mode: ' + xhr.responseText); }
+        error: function (xhr) { lgAlert('Failed to save external reports mode: ' + xhr.responseText); }
       });
     }});
   });
@@ -716,7 +759,7 @@ $(document).ready(function () {
           currentSettings.external_token = s.external_token;
           $('#externalTokenSavedMsg').show().delay(1500).fadeOut();
         },
-        error: function (xhr) { alert('Failed to save token: ' + xhr.responseText); }
+        error: function (xhr) { lgAlert('Failed to save token: ' + xhr.responseText); }
       });
     }});
   });
@@ -733,7 +776,7 @@ $(document).ready(function () {
       s.blocklist_mode = mode;
       $.ajax({ url: './api/settings', type: 'POST', contentType: 'application/json', data: JSON.stringify(s),
         success: function () { currentSettings.blocklist_mode = mode; renderStats(); $('#blocklistModeSavedMsg').show().delay(1500).fadeOut(); },
-        error: function (xhr) { alert('Failed to save blocklist mode: ' + xhr.responseText); }
+        error: function (xhr) { lgAlert('Failed to save blocklist mode: ' + xhr.responseText); }
       });
     }});
   });
@@ -750,7 +793,7 @@ $(document).ready(function () {
           currentSettings.firehol_refresh_minutes = s.firehol_refresh_minutes;
           $('#blocklistSettingsSavedMsg').show().delay(1500).fadeOut();
         },
-        error: function (xhr) { alert('Failed to save blocklist settings: ' + xhr.responseText); }
+        error: function (xhr) { lgAlert('Failed to save blocklist settings: ' + xhr.responseText); }
       });
     }});
   });
@@ -807,7 +850,7 @@ $(document).ready(function () {
         $('#settingsSavedMsg').show().delay(1500).fadeOut();
         refreshLogs();
       },
-      error: function (xhr) { alert('Failed to save settings: ' + xhr.responseText); }
+      error: function (xhr) { lgAlert('Failed to save settings: ' + xhr.responseText); }
     });
   });
 
@@ -867,7 +910,7 @@ $(document).ready(function () {
 
   $('#scanBtn').on('click', function () {
     const files = $('.logfile-cb:checked').map(function () { return $(this).val(); }).get();
-    if (files.length === 0) { alert('Select at least one log file.'); return; }
+    if (files.length === 0) { lgAlert('Select at least one log file.'); return; }
     $('#scanningMsg').show();
     $('#scanSummary').html('');
     $.ajax({ url: './api/scan', type: 'POST', contentType: 'application/json', data: JSON.stringify({ files: files }),
@@ -903,23 +946,24 @@ $(document).ready(function () {
 
   function doBlock(restart) {
     const ips = collectSelectedIPs();
-    if (ips.length === 0) { alert('Select at least one candidate.'); return; }
+    if (ips.length === 0) { lgAlert('Select at least one candidate.'); return; }
     const msg = 'Block ' + ips.length + ' IP(s)' + (restart ? ' and restart Zoraxy now (brief downtime)?' : '?');
-    if (!confirm(msg)) return;
-    $.ajax({ url: './api/block', type: 'POST', contentType: 'application/json',
-      data: JSON.stringify({ ips: ips, restart: restart }),
-      success: function (r) {
-        let m = 'Added ' + r.added + ' of ' + r.requested + ' IP(s) to the blacklist' +
-          (r.used_live_api ? ' via the live API (instant, no restart needed).' : ' by editing the access-rule file (needs a restart to take effect).');
-        if (r.live_errors && r.live_errors.length) { m += '\nSome live calls failed: ' + r.live_errors.join('; '); }
-        if (restart) {
-          m += r.restarted ? ' Restart requested.' : (' Restart may have failed: ' + (r.restart_error || 'unknown'));
-        }
-        alert(m);
-        loadStats();
-        refreshHistory();
-      },
-      error: function (xhr) { alert('Block failed: ' + xhr.responseText); }
+    lgConfirm(msg, function () {
+      $.ajax({ url: './api/block', type: 'POST', contentType: 'application/json',
+        data: JSON.stringify({ ips: ips, restart: restart }),
+        success: function (r) {
+          let m = 'Added ' + r.added + ' of ' + r.requested + ' IP(s) to the blacklist' +
+            (r.used_live_api ? ' via the live API (instant, no restart needed).' : ' by editing the access-rule file (needs a restart to take effect).');
+          if (r.live_errors && r.live_errors.length) { m += '\nSome live calls failed: ' + r.live_errors.join('; '); }
+          if (restart) {
+            m += r.restarted ? ' Restart requested.' : (' Restart may have failed: ' + (r.restart_error || 'unknown'));
+          }
+          lgAlert(m);
+          loadStats();
+          refreshHistory();
+        },
+        error: function (xhr) { lgAlert('Block failed: ' + xhr.responseText); }
+      });
     });
   }
 
